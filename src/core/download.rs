@@ -32,14 +32,22 @@ pub async fn start_download(
 
     // Base arguments
     cmd.arg("--newline")
-        .arg("--progress-template")
-        .arg("%(progress._percent_str)s")
-        .arg("-o")
-        .arg(format!("{}/%(title)s.%(ext)s", options.output_dir));
+       .arg("--progress-template")
+       .arg("%(progress._percent_str)s")
+       .arg("-N").arg("4") // 4 concurrent fragments for speed
+       .arg("-o")
+       .arg(format!("{}/%(title)s.%(ext)s", options.output_dir));
 
     if ffmpeg_path.exists() {
-        cmd.arg("--ffmpeg-location")
-            .arg(ffmpeg_path.to_string_lossy().to_string());
+        cmd.arg("--ffmpeg-location").arg(ffmpeg_path.to_string_lossy().to_string());
+    }
+
+    if options.embed_metadata {
+        cmd.arg("--embed-metadata");
+    }
+
+    if options.download_subtitles {
+        cmd.arg("--write-subs").arg("--embed-subs").arg("--sub-langs").arg("all");
     }
 
     // Format selection based on mode

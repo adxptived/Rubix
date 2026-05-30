@@ -36,6 +36,12 @@ pub struct YtDownloaderApp {
     tx: mpsc::Sender<AppMessage>,
 }
 
+fn extract_youtube_id(url: &str) -> Option<String> {
+    let re = regex::Regex::new(r#"(?:youtube\.com/(?:[^/]+/.+/|(?:v|e(?:mbed)?)/|.*[?&]v=)|youtu\.be/)([^"&?/ ]{11})"#).ok()?;
+    let caps = re.captures(url)?;
+    Some(caps.get(1)?.as_str().to_string())
+}
+
 impl YtDownloaderApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let (tx, rx) = mpsc::channel(32);
@@ -74,28 +80,31 @@ impl YtDownloaderApp {
         let url = self.url.clone();
         let ctx_clone = ctx.clone();
 
+        // Fast-path for thumbnail
+        if let Some(vid) = extract_youtube_id(&url) {
+            let tx_thumb = tx.clone();
+            let ctx_thumb = ctx.clone();
+            tokio::spawn(async move {
+                let thumb_url = format!("https://i.ytimg.com/vi/{}/maxresdefault.jpg", vid);
+                if let Ok(bytes) = crate::core::metadata::fetch_thumbnail(&thumb_url).await {
+                    if let Ok(img) = image::load_from_memory(&bytes) {
+                        let size = [img.width() as _, img.height() as _];
+                        let image_buffer = img.to_rgba8();
+                        let pixels = image_buffer.as_flat_samples();
+                        let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                            size,
+                            pixels.as_slice(),
+                        );
+                        let _ = tx_thumb.send(AppMessage::ThumbnailFetched(color_image)).await;
+                        ctx_thumb.request_repaint();
+                    }
+                }
+            });
+        }
+
         tokio::spawn(async move {
             match fetch_metadata(&url).await {
                 Ok(meta) => {
-                    if let Some(thumb_url) = meta.thumbnail.clone() {
-                        let tx_thumb = tx.clone();
-                        let ctx_thumb = ctx_clone.clone();
-                        tokio::spawn(async move {
-                            if let Ok(bytes) = crate::core::metadata::fetch_thumbnail(&thumb_url).await {
-                                if let Ok(img) = image::load_from_memory(&bytes) {
-                                    let size = [img.width() as _, img.height() as _];
-                                    let image_buffer = img.to_rgba8();
-                                    let pixels = image_buffer.as_flat_samples();
-                                    let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                                        size,
-                                        pixels.as_slice(),
-                                    );
-                                    let _ = tx_thumb.send(AppMessage::ThumbnailFetched(color_image)).await;
-                                    ctx_thumb.request_repaint();
-                                }
-                            }
-                        });
-                    }
                     let _ = tx.send(AppMessage::MetadataFetched(meta)).await;
                 }
                 Err(e) => {
@@ -202,24 +211,42 @@ impl eframe::App for YtDownloaderApp {
         }
 
         if self.show_settings {
-            egui::Window::new("Settings")
+            egui::Area::new(egui::Id::new("settings_overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::Pos2::ZERO)
+                .show(ctx, |ui| {
+                    let screen_rect = ctx.screen_rect();
+                    ui.painter().rect_filled(screen_rect, 0.0, egui::Color32::from_black_alpha(180));
+                    
+                    let response = ui.allocate_response(screen_rect.size(), egui::Sense::click());
+                    if response.clicked() {
+                        self.show_settings = false;
+                    }
+                });
+
+            let mut is_open = self.show_settings;
+            egui::Window::new("⚙ Settings")
                 .collapsible(false)
                 .resizable(false)
+                .min_width(320.0)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .open(&mut self.show_settings)
+                .open(&mut is_open)
                 .show(ctx, |ui| {
+                    ui.add_space(8.0);
+                    
+                    ui.heading("Appearance");
                     ui.horizontal(|ui| {
                         ui.label("Theme:");
                         egui::widgets::global_dark_light_mode_buttons(ui);
                     });
-                    ui.add_space(8.0);
-                    
-                    ui.horizontal(|ui| {
-                        ui.label("Author:");
-                        ui.hyperlink_to("adxptived", "https://github.com/adxptived");
-                    });
-                    ui.add_space(8.0);
+                    ui.add_space(12.0);
 
+                    ui.heading("Download Preferences");
+                    ui.checkbox(&mut self.options.embed_metadata, "Embed Metadata");
+                    ui.checkbox(&mut self.options.download_subtitles, "Download Subtitles (All)");
+                    ui.add_space(12.0);
+                    
+                    ui.heading("System");
                     #[cfg(windows)]
                     {
                         let mut registered = crate::windows::context_menu::is_registered();
@@ -230,13 +257,22 @@ impl eframe::App for YtDownloaderApp {
                                 let _ = crate::windows::context_menu::unregister_context_menu();
                             }
                         }
-                        ui.add_space(8.0);
                     }
 
+                    ui.add_space(8.0);
                     if ui.button("Update yt-dlp").clicked() {
                         // TODO: trigger update task
                     }
+                    ui.add_space(12.0);
+
+                    ui.separator();
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Author:");
+                        ui.hyperlink_to("adxptived", "https://github.com/adxptived");
+                    });
                 });
+            self.show_settings = is_open;
         }
 
         egui::TopBottomPanel::top("top_panel").show(ctx, |ui| {
@@ -350,102 +386,56 @@ impl eframe::App for YtDownloaderApp {
                         ui.add_space(12.0);
 
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 24.0;
+                            
                             if self.options.mode != DownloadMode::AudioOnly {
-                                egui::ComboBox::from_label("Video Quality")
-                                    .selected_text(&self.options.video_quality)
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut self.options.video_quality,
-                                            "best".to_string(),
-                                            "Best",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.video_quality,
-                                            "2160".to_string(),
-                                            "2160p",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.video_quality,
-                                            "1440".to_string(),
-                                            "1440p",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.video_quality,
-                                            "1080".to_string(),
-                                            "1080p",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.video_quality,
-                                            "720".to_string(),
-                                            "720p",
-                                        );
-                                    });
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new("Video Quality:").color(egui::Color32::GRAY));
+                                    egui::ComboBox::from_id_source("video_quality")
+                                        .selected_text(&self.options.video_quality)
+                                        .width(80.0)
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut self.options.video_quality, "best".to_string(), "Best");
+                                            ui.selectable_value(&mut self.options.video_quality, "2160".to_string(), "2160p");
+                                            ui.selectable_value(&mut self.options.video_quality, "1440".to_string(), "1440p");
+                                            ui.selectable_value(&mut self.options.video_quality, "1080".to_string(), "1080p");
+                                            ui.selectable_value(&mut self.options.video_quality, "720".to_string(), "720p");
+                                        });
+                                });
                             }
 
                             if self.options.mode != DownloadMode::VideoOnly {
-                                egui::ComboBox::from_label("Audio Quality")
-                                    .selected_text(&self.options.audio_quality)
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut self.options.audio_quality,
-                                            "best".to_string(),
-                                            "Best",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.audio_quality,
-                                            "320K".to_string(),
-                                            "320 kbps",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.audio_quality,
-                                            "192K".to_string(),
-                                            "192 kbps",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.audio_quality,
-                                            "128K".to_string(),
-                                            "128 kbps",
-                                        );
-                                    });
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new("Audio Quality:").color(egui::Color32::GRAY));
+                                    egui::ComboBox::from_id_source("audio_quality")
+                                        .selected_text(&self.options.audio_quality)
+                                        .width(90.0)
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut self.options.audio_quality, "best".to_string(), "Best");
+                                            ui.selectable_value(&mut self.options.audio_quality, "320K".to_string(), "320 kbps");
+                                            ui.selectable_value(&mut self.options.audio_quality, "192K".to_string(), "192 kbps");
+                                            ui.selectable_value(&mut self.options.audio_quality, "128K".to_string(), "128 kbps");
+                                        });
+                                });
                             }
 
-                            egui::ComboBox::from_label("Format")
-                                .selected_text(&self.options.format)
-                                .show_ui(ui, |ui| {
-                                    if self.options.mode == DownloadMode::AudioOnly {
-                                        ui.selectable_value(
-                                            &mut self.options.format,
-                                            "mp3".to_string(),
-                                            "mp3",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.format,
-                                            "m4a".to_string(),
-                                            "m4a",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.format,
-                                            "wav".to_string(),
-                                            "wav",
-                                        );
-                                    } else {
-                                        ui.selectable_value(
-                                            &mut self.options.format,
-                                            "mp4".to_string(),
-                                            "mp4",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.format,
-                                            "mkv".to_string(),
-                                            "mkv",
-                                        );
-                                        ui.selectable_value(
-                                            &mut self.options.format,
-                                            "webm".to_string(),
-                                            "webm",
-                                        );
-                                    }
-                                });
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Format:").color(egui::Color32::GRAY));
+                                egui::ComboBox::from_id_source("format")
+                                    .selected_text(&self.options.format)
+                                    .width(70.0)
+                                    .show_ui(ui, |ui| {
+                                        if self.options.mode == DownloadMode::AudioOnly {
+                                            ui.selectable_value(&mut self.options.format, "mp3".to_string(), "mp3");
+                                            ui.selectable_value(&mut self.options.format, "m4a".to_string(), "m4a");
+                                            ui.selectable_value(&mut self.options.format, "wav".to_string(), "wav");
+                                        } else {
+                                            ui.selectable_value(&mut self.options.format, "mp4".to_string(), "mp4");
+                                            ui.selectable_value(&mut self.options.format, "mkv".to_string(), "mkv");
+                                            ui.selectable_value(&mut self.options.format, "webm".to_string(), "webm");
+                                        }
+                                    });
+                            });
                         });
 
                         ui.add_space(8.0);

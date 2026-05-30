@@ -15,9 +15,11 @@ pub struct DownloadOptions {
     pub audio_quality: String,
     pub codec: String,
     pub output_dir: String,
-}
+    pub embed_metadata: bool,
+    pub download_subtitles: bool,
+    }
 
-impl Default for DownloadOptions {
+    impl Default for DownloadOptions {
     fn default() -> Self {
         Self {
             mode: DownloadMode::VideoAndAudio,
@@ -25,10 +27,9 @@ impl Default for DownloadOptions {
             video_quality: "best".to_string(),
             audio_quality: "best".to_string(),
             codec: "best".to_string(),
-            output_dir: std::env::current_dir()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
+            output_dir: std::env::current_dir().unwrap_or_default().to_string_lossy().to_string(),
+            embed_metadata: true,
+            download_subtitles: false,
         }
     }
-}
+    }
