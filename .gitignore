@@ -1,0 +1,6 @@
+/target
+/bin/*.exe
+/logs
+/ffmpeg_ext
+*.zip
+*.json

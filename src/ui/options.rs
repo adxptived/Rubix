@@ -1,0 +1,34 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DownloadMode {
+    VideoAndAudio,
+    AudioOnly,
+    VideoOnly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadOptions {
+    pub mode: DownloadMode,
+    pub format: String,
+    pub video_quality: String,
+    pub audio_quality: String,
+    pub codec: String,
+    pub output_dir: String,
+}
+
+impl Default for DownloadOptions {
+    fn default() -> Self {
+        Self {
+            mode: DownloadMode::VideoAndAudio,
+            format: "mp4".to_string(),
+            video_quality: "best".to_string(),
+            audio_quality: "best".to_string(),
+            codec: "best".to_string(),
+            output_dir: std::env::current_dir()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string(),
+        }
+    }
+}

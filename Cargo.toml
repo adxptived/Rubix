@@ -1,0 +1,27 @@
+[package]
+name = "yt-downloader"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.27"
+egui = "0.27"
+egui_extras = { version = "0.27", features = ["image", "all_loaders"] }
+tokio = { version = "1.37", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+arboard = "3.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+image = { version = "0.25", features = ["jpeg", "png", "webp"] }
+winreg = "0.52"
+directories = "5.0"
+anyhow = "1.0"
+thiserror = "1.0"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = "0.3"
+uuid = { version = "1.8", features = ["v4"] }
+rfd = "0.14"
+os_info = "3.8"
+open = "5.1"
+regex = "1.10"
