@@ -17,12 +17,25 @@ pub struct VideoFormat {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistEntry {
+    pub id: String,
+    pub title: String,
+    pub url: Option<String>,
+    pub duration: Option<f64>,
+    pub uploader: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoMetadata {
+    #[serde(rename = "_type")]
+    pub type_name: Option<String>,
+    pub id: Option<String>,
     pub title: String,
     pub uploader: Option<String>,
     pub duration: Option<f64>,
     pub thumbnail: Option<String>,
-    pub formats: Vec<VideoFormat>,
+    pub formats: Option<Vec<VideoFormat>>,
+    pub entries: Option<Vec<PlaylistEntry>>,
 }
 
 pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
@@ -37,8 +50,8 @@ pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
     };
 
     let mut cmd = Command::new(yt_dlp_cmd);
-    cmd.arg("--dump-json")
-        .arg("--no-playlist")
+    cmd.arg("--dump-single-json")
+        .arg("--flat-playlist")
         .arg(url)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

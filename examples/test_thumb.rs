@@ -2,14 +2,24 @@ use anyhow::Result;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let url = "https://i.ytimg.com/vi/54Ld2597cVE/maxresdefault.jpg";
+    let urls = vec![
+        "https://i.ytimg.com/vi/54Ld2597cVE/maxresdefault.jpg",
+        "https://i.ytimg.com/vi/54Ld2597cVE/hqdefault.jpg",
+    ];
     let client = reqwest::Client::new();
-    let response = client.get(url).send().await?;
-    let bytes = response.bytes().await?;
-    println!("Downloaded {} bytes", bytes.len());
-
-    let img = image::load_from_memory(&bytes)?;
-    println!("Image decoded successfully! Size: {}x{}", img.width(), img.height());
-
+    
+    for url in urls {
+        println!("Trying {}", url);
+        let response = client.get(url).send().await?;
+        println!("Status: {}", response.status());
+        if response.status().is_success() {
+            let bytes = response.bytes().await?;
+            println!("Downloaded {} bytes", bytes.len());
+            match image::load_from_memory(&bytes) {
+                Ok(img) => println!("Image decoded! {}x{}", img.width(), img.height()),
+                Err(e) => println!("Failed to decode image: {}", e),
+            }
+        }
+    }
     Ok(())
 }

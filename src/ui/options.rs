@@ -16,10 +16,15 @@ pub struct DownloadOptions {
     pub codec: String,
     pub output_dir: String,
     pub embed_metadata: bool,
+    pub embed_thumbnail: bool,
     pub download_subtitles: bool,
-    }
+    pub limit_rate: Option<String>,
+    pub proxy: Option<String>,
+    pub filename_template: String,
+    pub download_sections: Option<String>,
+}
 
-    impl Default for DownloadOptions {
+impl Default for DownloadOptions {
     fn default() -> Self {
         Self {
             mode: DownloadMode::VideoAndAudio,
@@ -29,7 +34,12 @@ pub struct DownloadOptions {
             codec: "best".to_string(),
             output_dir: std::env::current_dir().unwrap_or_default().to_string_lossy().to_string(),
             embed_metadata: true,
+            embed_thumbnail: true,
             download_subtitles: false,
+            limit_rate: None,
+            proxy: None,
+            filename_template: "%(title)s.%(ext)s".to_string(),
+            download_sections: None,
         }
     }
-    }
+}

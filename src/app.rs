@@ -165,32 +165,34 @@ impl eframe::App for YtDownloaderApp {
 
         let mut pasted_url = None;
         let mut escape_pressed = false;
-        let mut manual_paste = false;
+        let mut try_paste = false;
 
         ctx.input(|i| {
             if i.key_pressed(egui::Key::Escape) {
                 escape_pressed = true;
             }
             for event in &i.events {
-                if let egui::Event::Key { physical_key: Some(egui::Key::V), pressed: true, modifiers, .. } = event {
-                    if modifiers.command {
-                        manual_paste = true;
-                    }
-                }
                 if let egui::Event::Paste(text) = event {
                     let u = text.trim().to_lowercase();
                     if u.starts_with("http") {
                         pasted_url = Some(text.trim().to_string());
                     }
                 }
+                if let egui::Event::Key { pressed: true, modifiers, .. } = event {
+                    if modifiers.command {
+                        try_paste = true;
+                    }
+                }
             }
         });
 
-        if manual_paste {
+        if try_paste {
             if let Some(text) = read_clipboard() {
                 let u = text.trim().to_lowercase();
-                if u.starts_with("http") {
-                    pasted_url = Some(text.trim().to_string());
+                if u.starts_with("http") && (u.contains("youtube.com") || u.contains("youtu.be")) {
+                    if self.url != text.trim() {
+                        pasted_url = Some(text.trim().to_string());
+                    }
                 }
             }
         }
@@ -212,7 +214,7 @@ impl eframe::App for YtDownloaderApp {
 
         if self.show_settings {
             egui::Area::new(egui::Id::new("settings_overlay"))
-                .order(egui::Order::Foreground)
+                .order(egui::Order::Middle)
                 .fixed_pos(egui::Pos2::ZERO)
                 .show(ctx, |ui| {
                     let screen_rect = ctx.screen_rect();
