@@ -36,9 +36,9 @@ async fn main() -> Result<(), eframe::Error> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([600.0, 600.0])
-            .with_resizable(false)
-            .with_maximize_button(false),
+            .with_inner_size([720.0, 640.0])
+            .with_min_inner_size([560.0, 560.0])
+            .with_resizable(true),
         ..Default::default()
     };
 

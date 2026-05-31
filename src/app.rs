@@ -3,7 +3,15 @@ use crate::core::download::{start_download, ProgressUpdate};
 use crate::core::metadata::{fetch_metadata, VideoMetadata};
 use crate::ui::options::{DownloadMode, DownloadOptions};
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tokio::sync::mpsc;
+
+/// Returns true if the given text looks like a valid YouTube URL.
+fn is_valid_youtube_url(text: &str) -> bool {
+    let u = text.trim().to_lowercase();
+    u.starts_with("http") && (u.contains("youtube.com") || u.contains("youtu.be"))
+}
 
 #[derive(Default, PartialEq)]
 pub enum AppStatus {
@@ -32,6 +40,7 @@ pub struct YtDownloaderApp {
     thumbnail_texture: Option<egui::TextureHandle>,
     options: DownloadOptions,
     show_settings: bool,
+    cancel_flag: Arc<AtomicBool>,
     rx: mpsc::Receiver<AppMessage>,
     tx: mpsc::Sender<AppMessage>,
 }
@@ -52,6 +61,7 @@ impl YtDownloaderApp {
             thumbnail_texture: None,
             options: DownloadOptions::default(),
             show_settings: false,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
             rx,
             tx,
         }
@@ -158,7 +168,17 @@ impl eframe::App for YtDownloaderApp {
                     self.status = AppStatus::Done;
                 }
                 AppMessage::DownloadError(err) => {
-                    self.status = AppStatus::Error(err);
+                    // A user-initiated cancellation is not a failure: go back to
+                    // the Ready screen if we still have metadata, otherwise Idle.
+                    if err.contains("cancelled") {
+                        self.status = if self.metadata.is_some() {
+                            AppStatus::Ready
+                        } else {
+                            AppStatus::Idle
+                        };
+                    } else {
+                        self.status = AppStatus::Error(err);
+                    }
                 }
             }
         }
@@ -173,13 +193,20 @@ impl eframe::App for YtDownloaderApp {
             }
             for event in &i.events {
                 if let egui::Event::Paste(text) = event {
-                    let u = text.trim().to_lowercase();
-                    if u.starts_with("http") {
+                    if is_valid_youtube_url(text) {
                         pasted_url = Some(text.trim().to_string());
                     }
                 }
-                if let egui::Event::Key { pressed: true, modifiers, .. } = event {
-                    if modifiers.command {
+                // Only react to the actual paste shortcut (Ctrl/Cmd+V),
+                // not to every modifier combination (Ctrl+C, Ctrl+A, ...).
+                if let egui::Event::Key {
+                    key: egui::Key::V,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    if modifiers.command || modifiers.ctrl {
                         try_paste = true;
                     }
                 }
@@ -188,11 +215,8 @@ impl eframe::App for YtDownloaderApp {
 
         if try_paste {
             if let Some(text) = read_clipboard() {
-                let u = text.trim().to_lowercase();
-                if u.starts_with("http") && (u.contains("youtube.com") || u.contains("youtu.be")) {
-                    if self.url != text.trim() {
-                        pasted_url = Some(text.trim().to_string());
-                    }
+                if is_valid_youtube_url(&text) && self.url != text.trim() {
+                    pasted_url = Some(text.trim().to_string());
                 }
             }
         }
@@ -262,9 +286,8 @@ impl eframe::App for YtDownloaderApp {
                     }
 
                     ui.add_space(8.0);
-                    if ui.button("Update yt-dlp").clicked() {
-                        // TODO: trigger update task
-                    }
+                    ui.add_enabled(false, egui::Button::new("Update yt-dlp"))
+                        .on_disabled_hover_text("Coming soon");
                     ui.add_space(12.0);
 
                     ui.separator();
@@ -292,23 +315,38 @@ impl eframe::App for YtDownloaderApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
+
+            // URL bar is rendered in EVERY state so the input never disappears.
+            let is_fetching = matches!(self.status, AppStatus::Fetching);
+            let is_downloading = matches!(self.status, AppStatus::Downloading(_, _));
             ui.horizontal(|ui| {
                 ui.label("URL:");
-                ui.add(
+                ui.add_enabled(
+                    !is_downloading,
                     egui::TextEdit::singleline(&mut self.url)
                         .desired_width(ui.available_width() - 110.0)
                         .margin(egui::vec2(8.0, 6.0)),
                 );
 
-                if ui.button("Paste").clicked() {
+                if ui
+                    .add_enabled(!is_downloading, egui::Button::new("Paste"))
+                    .on_hover_text("Paste a YouTube link from the clipboard")
+                    .clicked()
+                {
                     if let Some(text) = read_clipboard() {
-                        self.url = text.trim().to_string();
+                        if is_valid_youtube_url(&text) {
+                            self.url = text.trim().to_string();
+                        } else {
+                            self.status = AppStatus::Error(
+                                "Clipboard does not contain a valid YouTube link.".to_string(),
+                            );
+                        }
                     }
                 }
 
-                let is_fetching = matches!(self.status, AppStatus::Fetching);
                 if ui
-                    .add_enabled(!is_fetching, egui::Button::new("Find"))
+                    .add_enabled(!is_fetching && !is_downloading, egui::Button::new("Find"))
+                    .on_hover_text("Fetch video info")
                     .clicked()
                     && !self.url.is_empty()
                 {
@@ -328,8 +366,10 @@ impl eframe::App for YtDownloaderApp {
                 }
                 AppStatus::Fetching => {
                     ui.centered_and_justified(|ui| {
-                        ui.spinner();
-                        ui.label(egui::RichText::new("Fetching metadata...").size(16.0));
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(egui::RichText::new("Fetching metadata...").size(16.0));
+                        });
                     });
                 }
                 AppStatus::Ready => {
@@ -392,7 +432,8 @@ impl eframe::App for YtDownloaderApp {
                             
                             if self.options.mode != DownloadMode::AudioOnly {
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("Video Quality:").color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new("Video Quality:").color(egui::Color32::GRAY))
+                                        .on_hover_text("Maximum video resolution to download");
                                     egui::ComboBox::from_id_source("video_quality")
                                         .selected_text(&self.options.video_quality)
                                         .width(80.0)
@@ -408,7 +449,8 @@ impl eframe::App for YtDownloaderApp {
 
                             if self.options.mode != DownloadMode::VideoOnly {
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("Audio Quality:").color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new("Audio Quality:").color(egui::Color32::GRAY))
+                                        .on_hover_text("Target audio bitrate");
                                     egui::ComboBox::from_id_source("audio_quality")
                                         .selected_text(&self.options.audio_quality)
                                         .width(90.0)
@@ -422,7 +464,8 @@ impl eframe::App for YtDownloaderApp {
                             }
 
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new("Format:").color(egui::Color32::GRAY));
+                                ui.label(egui::RichText::new("Format:").color(egui::Color32::GRAY))
+                                    .on_hover_text("Output container / file format");
                                 egui::ComboBox::from_id_source("format")
                                     .selected_text(&self.options.format)
                                     .width(70.0)
@@ -459,13 +502,15 @@ impl eframe::App for YtDownloaderApp {
                             let download_btn = ui.add_sized(
                                 [200.0, 40.0],
                                 egui::Button::new(egui::RichText::new("Download").size(18.0).strong())
-                            );
+                            ).on_hover_text("Start downloading with the selected options");
                             if download_btn.clicked() {
                                 self.status = AppStatus::Downloading(0.0, "Starting...".to_string());
+                                self.cancel_flag.store(false, Ordering::Relaxed);
                                 let tx = self.tx.clone();
                                 let url = self.url.clone();
                                 let options = self.options.clone();
                                 let ctx_clone = ctx.clone();
+                                let cancel_flag = self.cancel_flag.clone();
 
                                 tokio::spawn(async move {
                                     let (progress_tx, mut progress_rx) = mpsc::channel(32);
@@ -479,7 +524,7 @@ impl eframe::App for YtDownloaderApp {
                                         }
                                     });
 
-                                    match start_download(url, options, progress_tx).await {
+                                    match start_download(url, options, progress_tx, cancel_flag).await {
                                         Ok(_) => {
                                             let _ = tx.send(AppMessage::DownloadComplete).await;
                                         }
@@ -495,34 +540,83 @@ impl eframe::App for YtDownloaderApp {
                     }
                 }
                 AppStatus::Downloading(percent, status) => {
-                    ui.centered_and_justified(|ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.label(status);
-                            let progress = *percent / 100.0;
-                            ui.add(egui::ProgressBar::new(progress).show_percentage());
+                    let mut cancel_requested = false;
+                    let indeterminate = *percent <= 0.0;
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(24.0);
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new(status).size(15.0));
                         });
+                        ui.add_space(12.0);
+
+                        let bar = if indeterminate {
+                            // Indeterminate: animated pulse so it never looks frozen at 0%.
+                            egui::ProgressBar::new(0.0)
+                                .animate(true)
+                                .desired_width(320.0)
+                                .text("Preparing...")
+                        } else {
+                            egui::ProgressBar::new(*percent / 100.0)
+                                .desired_width(320.0)
+                                .show_percentage()
+                        };
+                        ui.add(bar);
+                        ctx.request_repaint(); // keep the pulse/percent animating
+
+                        ui.add_space(16.0);
+                        if ui
+                            .add_sized([120.0, 32.0], egui::Button::new("Cancel"))
+                            .on_hover_text("Stop the current download")
+                            .clicked()
+                        {
+                            cancel_requested = true;
+                        }
                     });
+                    if cancel_requested {
+                        self.cancel_flag.store(true, Ordering::Relaxed);
+                        self.status = AppStatus::Downloading(*percent, "Cancelling...".to_string());
+                    }
                 }
                 AppStatus::Done => {
-                    ui.centered_and_justified(|ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.label("Download complete!");
-                            if ui.button("Open Folder").clicked() {
-                                let _ = open::that(&self.options.output_dir);
-                            }
-                            if ui.button("Back").clicked() {
-                                self.status = AppStatus::Idle;
-                                self.url.clear();
-                                self.metadata = None;
-                            }
-                        });
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(24.0);
+                        ui.label(egui::RichText::new("\u{2714} Download complete!").size(18.0).strong());
+                        ui.add_space(16.0);
+                        // Primary CTA
+                        if ui
+                            .add_sized([200.0, 40.0], egui::Button::new(egui::RichText::new("Open Folder").size(16.0).strong()))
+                            .on_hover_text("Open the output folder")
+                            .clicked()
+                        {
+                            let _ = open::that(&self.options.output_dir);
+                        }
+                        ui.add_space(8.0);
+                        // Secondary action
+                        if ui.button("Back").clicked() {
+                            self.status = AppStatus::Idle;
+                            self.url.clear();
+                            self.metadata = None;
+                            self.thumbnail_texture = None;
+                        }
                     });
                 }
                 AppStatus::Error(err) => {
-                    ui.colored_label(egui::Color32::RED, format!("Error: {}", err));
-                    if ui.button("Retry").clicked() {
-                        self.status = AppStatus::Idle;
-                    }
+                    let err = err.clone();
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(24.0);
+                        ui.label(egui::RichText::new("Something went wrong").size(18.0).strong());
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(&err).color(egui::Color32::GRAY));
+                        ui.add_space(16.0);
+                        if ui
+                            .add_sized([160.0, 36.0], egui::Button::new(egui::RichText::new("Retry").strong()))
+                            .clicked()
+                        {
+                            self.status = AppStatus::Idle;
+                        }
+                    });
                 }
             }
         });
