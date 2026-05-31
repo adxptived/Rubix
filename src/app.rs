@@ -3,7 +3,15 @@ use crate::core::download::{start_download, ProgressUpdate};
 use crate::core::metadata::{fetch_metadata, VideoMetadata};
 use crate::ui::options::{DownloadMode, DownloadOptions};
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tokio::sync::mpsc;
+
+/// Returns true if the given text looks like a valid YouTube URL.
+fn is_valid_youtube_url(text: &str) -> bool {
+    let u = text.trim().to_lowercase();
+    u.starts_with("http") && (u.contains("youtube.com") || u.contains("youtu.be"))
+}
 
 #[derive(Default, PartialEq)]
 pub enum AppStatus {
@@ -32,6 +40,7 @@ pub struct YtDownloaderApp {
     thumbnail_texture: Option<egui::TextureHandle>,
     options: DownloadOptions,
     show_settings: bool,
+    cancel_flag: Arc<AtomicBool>,
     rx: mpsc::Receiver<AppMessage>,
     tx: mpsc::Sender<AppMessage>,
 }
@@ -52,6 +61,7 @@ impl YtDownloaderApp {
             thumbnail_texture: None,
             options: DownloadOptions::default(),
             show_settings: false,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
             rx,
             tx,
         }
