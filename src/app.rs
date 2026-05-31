@@ -346,7 +346,7 @@ fn toggle_switch(ui: &mut egui::Ui, on: &mut bool, pal: &theme::Palette) -> egui
 
     let how_on = ui.ctx().animate_bool(resp.id, *on);
     let track = if *on {
-        theme::ACCENT
+        pal.accent
     } else {
         pal.surface_hover
     };
@@ -546,7 +546,7 @@ impl YtDownloaderApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     // Logo mark
-                    ui.label(egui::RichText::new("▶").size(18.0).color(theme::ACCENT));
+                    ui.label(egui::RichText::new("▶").size(18.0).color(pal.accent));
                     ui.add_space(4.0);
                     ui.label(egui::RichText::new("Rubix").strong().size(18.0).color(pal.text));
                     ui.label(
@@ -558,7 +558,7 @@ impl YtDownloaderApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let settings_btn = egui::Button::new(
                             egui::RichText::new("⛭").size(17.0).color(
-                                if self.show_settings { theme::ACCENT } else { pal.text_sec },
+                                if self.show_settings { pal.accent } else { pal.text_sec },
                             ),
                         )
                         .fill(egui::Color32::TRANSPARENT)
@@ -576,7 +576,7 @@ impl YtDownloaderApp {
             });
     }
 
-    fn draw_url_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, _pal: &theme::Palette) {
+    fn draw_url_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: &theme::Palette) {
         let is_fetching = matches!(self.status, AppStatus::Fetching);
         let is_downloading = matches!(self.status, AppStatus::Downloading);
 
@@ -610,7 +610,7 @@ impl YtDownloaderApp {
             let find = ui
                 .add_enabled(
                     !is_fetching && !is_downloading,
-                    egui::Button::new("Find").fill(theme::ACCENT),
+                    egui::Button::new(egui::RichText::new("Find").color(pal.on_accent)).fill(pal.accent),
                 )
                 .on_hover_text("Fetch video info");
 
@@ -630,7 +630,7 @@ impl YtDownloaderApp {
                 .inner_margin(egui::Margin::same(20.0))
                 .stroke(egui::Stroke::new(1.0, pal.border))
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new("▶").size(40.0).color(theme::ACCENT));
+                    ui.label(egui::RichText::new("▶").size(40.0).color(pal.accent));
                 });
 
             ui.add_space(theme::SP_16);
@@ -782,9 +782,9 @@ impl YtDownloaderApp {
             // Tag inline with the title to save vertical space.
             ui.horizontal_top(|ui| {
                 if is_playlist {
-                    tag(ui, "PLAYLIST", theme::ACCENT);
+                    tag(ui, "PLAYLIST", pal.accent);
                 } else {
-                    tag(ui, "VIDEO", theme::SUCCESS);
+                    tag(ui, "VIDEO", pal.success);
                 }
                 ui.add_space(2.0);
                 let title_resp = ui.add(
@@ -792,7 +792,7 @@ impl YtDownloaderApp {
                         egui::RichText::new(&meta.title)
                             .size(15.0)
                             .strong()
-                            .color(theme::ACCENT),
+                            .color(pal.accent),
                     )
                     .wrap(true)
                     .sense(egui::Sense::click()),
@@ -940,8 +940,8 @@ impl YtDownloaderApp {
             let btn = ui
                 .add_sized(
                     [ui.available_width().min(260.0), 44.0],
-                    egui::Button::new(egui::RichText::new("⬇  Download").size(17.0).strong())
-                        .fill(theme::ACCENT),
+                    egui::Button::new(egui::RichText::new("⬇  Download").size(17.0).strong().color(pal.on_accent))
+                        .fill(pal.accent),
                 )
                 .on_hover_text("Start downloading with the selected options");
             if btn.clicked() {
@@ -977,13 +977,13 @@ impl YtDownloaderApp {
                     .animate(true)
                     .desired_width(ui.available_width())
                     .rounding(theme::RADIUS_CTRL)
-                    .fill(theme::ACCENT)
+                    .fill(pal.accent)
                     .text("Preparing…")
             } else {
                 egui::ProgressBar::new(d.percent / 100.0)
                     .desired_width(ui.available_width())
                     .rounding(theme::RADIUS_CTRL)
-                    .fill(theme::ACCENT)
+                    .fill(pal.accent)
                     .text(format!("{:.1}%", d.percent))
             };
             ui.add(bar);
@@ -1040,8 +1040,8 @@ impl YtDownloaderApp {
             if ui
                 .add_sized(
                     [220.0, 44.0],
-                    egui::Button::new(egui::RichText::new("📂  Open Folder").size(16.0).strong())
-                        .fill(theme::ACCENT),
+                    egui::Button::new(egui::RichText::new("📂  Open Folder").size(16.0).strong().color(pal.on_accent))
+                        .fill(pal.accent),
                 )
                 .on_hover_text("Open the output folder")
                 .clicked()
@@ -1198,7 +1198,7 @@ impl YtDownloaderApp {
                         let busy = self.ytdlp_update == UpdateState::Working;
                         if busy {
                             ui.spinner();
-                        } else if ui.button("Update").clicked() {
+                        } else if ui.button("Check for updates").clicked() {
                             ytdlp_update_requested = true;
                         }
                         match &self.ytdlp_update {
@@ -1234,9 +1234,9 @@ impl YtDownloaderApp {
                                     .add(
                                         egui::Button::new(
                                             egui::RichText::new(format!("Install v{version}"))
-                                                .color(egui::Color32::WHITE),
+                                                .color(pal.on_accent),
                                         )
-                                        .fill(theme::ACCENT),
+                                        .fill(pal.accent),
                                     )
                                     .clicked()
                                 {
@@ -1379,9 +1379,9 @@ fn theme_toggle_btn<'a>(
     pal: &theme::Palette,
 ) -> egui::Button<'a> {
     if active {
-        egui::Button::new(egui::RichText::new(label).size(12.0).color(egui::Color32::WHITE))
-            .fill(theme::ACCENT)
-            .stroke(egui::Stroke::new(1.0, theme::ACCENT))
+        egui::Button::new(egui::RichText::new(label).size(12.0).color(pal.on_accent))
+            .fill(pal.accent)
+            .stroke(egui::Stroke::new(1.0, pal.accent))
     } else {
         egui::Button::new(egui::RichText::new(label).size(12.0).color(pal.text_sec))
             .fill(pal.surface_hover)

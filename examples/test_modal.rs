@@ -28,8 +28,8 @@ impl eframe::App for MyApp {
                     }
                 });
 
-            // The modal window
             let mut show = self.show_modal;
+            let mut closed_by_button = false;
             egui::Window::new("Settings")
                 .collapsible(false)
                 .resizable(false)
@@ -38,10 +38,10 @@ impl eframe::App for MyApp {
                 .show(ctx, |ui| {
                     ui.label("This is the settings window.");
                     if ui.button("Close").clicked() {
-                        show = false;
+                        closed_by_button = true;
                     }
                 });
-            self.show_modal = show;
+            self.show_modal = show && !closed_by_button;
         }
     }
 }
