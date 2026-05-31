@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::process::Stdio;
+use std::sync::OnceLock;
 use tokio::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,45 +39,54 @@ pub struct VideoMetadata {
     pub entries: Option<Vec<PlaylistEntry>>,
 }
 
+/// Fetch video/playlist metadata via yt-dlp.
+///
+/// Uses `--flat-playlist` for speed (no per-entry network calls) plus a short
+/// socket timeout so a stalled connection can't hang the UI indefinitely.
 pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
-    let exe_path = std::env::current_exe()?;
-    let bin_dir = exe_path.parent().context("No parent dir")?.join("bin");
-
-    let yt_dlp_path = bin_dir.join("yt-dlp.exe");
-    let yt_dlp_cmd = if yt_dlp_path.exists() {
-        yt_dlp_path.to_string_lossy().to_string()
-    } else {
-        "yt-dlp".to_string()
-    };
-
-    let mut cmd = Command::new(yt_dlp_cmd);
-    cmd.arg("--dump-single-json")
-        .arg("--flat-playlist")
-        .arg(url)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = Command::new(crate::core::binaries::yt_dlp());
+    cmd.args([
+        "--dump-single-json",
+        "--flat-playlist",
+        "--socket-timeout",
+        "15",
+        "--no-warnings",
+        // Skip format/JS-player extraction work we don't use for the flat
+        // listing, so the metadata JSON comes back faster.
+        "--extractor-args",
+        "youtube:skip=hls,dash;player_skip=js",
+    ])
+    .arg(url)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
-    let output = cmd.output().await?;
-
+    let output = cmd.output().await.context("failed to launch yt-dlp")?;
     if !output.status.success() {
-        let err_str = String::from_utf8_lossy(&output.stderr);
-        anyhow::bail!("yt-dlp error: {}", err_str);
+        anyhow::bail!("yt-dlp error: {}", String::from_utf8_lossy(&output.stderr));
     }
 
-    let json_str = String::from_utf8_lossy(&output.stdout);
-    let metadata: VideoMetadata = serde_json::from_str(&json_str)?;
+    serde_json::from_slice(&output.stdout).context("failed to parse yt-dlp JSON")
+}
 
-    Ok(metadata)
+/// Process-wide HTTP client reused across thumbnail requests so we don't pay the
+/// TLS/connection-pool setup cost on every fetch.
+fn thumb_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::Client::new)
 }
 
 pub async fn fetch_thumbnail(url: &str) -> Result<Vec<u8>> {
-    let client = reqwest::Client::new();
-    let response = client.get(url).send().await?;
-    let bytes = response.bytes().await?;
+    let bytes = thumb_client()
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
     Ok(bytes.to_vec())
 }

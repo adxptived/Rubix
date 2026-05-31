@@ -1,3 +1,4 @@
+use crate::core::binaries;
 use crate::ui::options::{DownloadMode, DownloadOptions};
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -9,7 +10,16 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-#[derive(Debug, Clone)]
+/// How often the cancel flag is re-checked while waiting for yt-dlp output.
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// Number of concurrent fragment downloads passed to yt-dlp (`-N`). Higher
+/// parallelism saturates the connection on fragmented (DASH/HLS) streams,
+/// which is the common case for YouTube, noticeably speeding up downloads.
+const CONCURRENT_FRAGMENTS: &str = "8";
+/// Socket read buffer; a larger buffer cuts syscall overhead on fast links.
+const BUFFER_SIZE: &str = "16M";
+
+#[derive(Debug, Clone, Default)]
 pub struct ProgressUpdate {
     pub percent: f32,
     pub speed: String,
@@ -28,14 +38,14 @@ struct YtDlpProgressJson {
     status: Option<String>,
 }
 
+const KB: f64 = 1024.0;
+const MB: f64 = KB * 1024.0;
+const GB: f64 = MB * 1024.0;
+
 fn format_bytes(bytes: u64) -> String {
     if bytes == 0 {
         return "Unknown size".to_string();
     }
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-
     let b = bytes as f64;
     if b >= GB {
         format!("{:.2} GB", b / GB)
@@ -44,7 +54,7 @@ fn format_bytes(bytes: u64) -> String {
     } else if b >= KB {
         format!("{:.2} KB", b / KB)
     } else {
-        format!("{} B", bytes)
+        format!("{bytes} B")
     }
 }
 
@@ -52,15 +62,12 @@ fn format_bytes_per_second(speed: f64) -> String {
     if speed <= 0.0 {
         return "0 B/s".to_string();
     }
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-
     if speed >= MB {
         format!("{:.2} MB/s", speed / MB)
     } else if speed >= KB {
         format!("{:.2} KB/s", speed / KB)
     } else {
-        format!("{:.0} B/s", speed)
+        format!("{speed:.0} B/s")
     }
 }
 
@@ -69,102 +76,93 @@ fn format_eta(eta: f64) -> String {
         return "Unknown".to_string();
     }
     let s = eta as u64;
-    let hours = s / 3600;
-    let mins = (s % 3600) / 60;
-    let secs = s % 60;
-
-    if hours > 0 {
-        format!("{:02}:{:02}:{:02}", hours, mins, secs)
+    let (h, m, sec) = (s / 3600, (s % 3600) / 60, s % 60);
+    if h > 0 {
+        format!("{h:02}:{m:02}:{sec:02}")
     } else {
-        format!("{:02}:{:02}", mins, secs)
+        format!("{m:02}:{sec:02}")
     }
 }
 
-pub async fn start_download(
-    url: String,
-    options: DownloadOptions,
-    tx: mpsc::Sender<ProgressUpdate>,
-    cancel_flag: Arc<AtomicBool>,
-) -> Result<()> {
-    let exe_path = std::env::current_exe()?;
-    let bin_dir = exe_path.parent().context("No parent dir")?.join("bin");
-
-    let yt_dlp_path = bin_dir.join("yt-dlp.exe");
-    let yt_dlp_cmd = if yt_dlp_path.exists() {
-        yt_dlp_path.to_string_lossy().to_string()
-    } else {
-        "yt-dlp".to_string()
-    };
-
-    let ffmpeg_path = bin_dir.join("ffmpeg.exe");
-
-    let mut cmd = Command::new(yt_dlp_cmd);
-
-    // Base arguments
-    cmd.arg("--newline")
-       .arg("--progress-template")
-       .arg("%(progress)j")
-       .arg("-N").arg("4"); // 4 concurrent fragments for speed
-
-    // Custom filename template
+/// Build the yt-dlp output template, ensuring it always ends with `.%(ext)s`.
+fn output_template(options: &DownloadOptions) -> String {
     let template = if options.filename_template.is_empty() {
         "%(title)s.%(ext)s".to_string()
     } else {
         options.filename_template.clone()
     };
-    let final_template = if !template.contains("%(ext)s") {
-        let trimmed = template.trim_end_matches('.');
-        format!("{}.%(ext)s", trimmed)
-    } else {
+    let template = if template.contains("%(ext)s") {
         template
+    } else {
+        format!("{}.%(ext)s", template.trim_end_matches('.'))
     };
-    cmd.arg("-o").arg(format!("{}/{}", options.output_dir, final_template));
+    format!("{}/{}", options.output_dir, template)
+}
 
-    if ffmpeg_path.exists() {
-        cmd.arg("--ffmpeg-location").arg(ffmpeg_path.to_string_lossy().to_string());
+/// Build the yt-dlp command with all selected options applied.
+fn build_command(url: &str, options: &DownloadOptions) -> Command {
+    let mut cmd = Command::new(binaries::yt_dlp());
+
+    cmd.args([
+        "--newline",
+        "--progress-template",
+        "%(progress)j",
+        "-N",
+        CONCURRENT_FRAGMENTS,
+        "--buffer-size",
+        BUFFER_SIZE,
+        // Don't abort the whole run on a single failed item in a playlist.
+        "--no-abort-on-error",
+        "--no-warnings",
+    ]);
+    cmd.arg("-o").arg(output_template(options));
+
+    if let Some(ffmpeg) = binaries::ffmpeg() {
+        cmd.arg("--ffmpeg-location").arg(ffmpeg);
     }
-
     if options.embed_metadata {
         cmd.arg("--embed-metadata");
     }
-
     if options.embed_thumbnail {
         cmd.arg("--embed-thumbnail");
     }
-
     if options.download_subtitles {
-        cmd.arg("--write-subs").arg("--embed-subs").arg("--sub-langs").arg("all");
+        cmd.args(["--write-subs", "--embed-subs", "--sub-langs", "all"]);
+    }
+    if let Some(rate) = options.limit_rate.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg("--limit-rate").arg(rate);
+    }
+    if let Some(proxy) = options.proxy.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg("--proxy").arg(proxy);
+    }
+    if let Some(sec) = options.download_sections.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg("--download-sections").arg(sec);
     }
 
-    if let Some(rate) = &options.limit_rate {
-        if !rate.trim().is_empty() {
-            cmd.arg("--limit-rate").arg(rate.trim());
-        }
-    }
+    apply_format_selection(&mut cmd, options);
 
-    if let Some(proxy) = &options.proxy {
-        if !proxy.trim().is_empty() {
-            cmd.arg("--proxy").arg(proxy.trim());
-        }
-    }
+    cmd.arg(url).stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    if let Some(sections) = &options.download_sections {
-        if !sections.trim().is_empty() {
-            cmd.arg("--download-sections").arg(sections.trim());
-        }
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
+    cmd
+}
 
-    // Format selection based on mode
+/// A video format selector that respects the requested max height.
+fn video_selector(quality: &str) -> String {
+    if quality == "best" {
+        "bv*".to_string()
+    } else {
+        format!("bv*[height<={quality}]")
+    }
+}
+
+fn apply_format_selection(cmd: &mut Command, options: &DownloadOptions) {
     match options.mode {
         DownloadMode::VideoAndAudio => {
-            let mut format_str = String::new();
-            if options.video_quality != "best" {
-                format_str.push_str(&format!("bv*[height<={}]", options.video_quality));
-            } else {
-                format_str.push_str("bv*");
-            }
-            format_str.push_str("+ba/b");
-            cmd.arg("-f").arg(format_str);
+            cmd.arg("-f").arg(format!("{}+ba/b", video_selector(&options.video_quality)));
             cmd.arg("--merge-output-format").arg(&options.format);
         }
         DownloadMode::AudioOnly => {
@@ -174,107 +172,156 @@ pub async fn start_download(
             }
         }
         DownloadMode::VideoOnly => {
-            let mut format_str = String::new();
-            if options.video_quality != "best" {
-                format_str.push_str(&format!("bv*[height<={}]", options.video_quality));
-            } else {
-                format_str.push_str("bv*");
-            }
-            cmd.arg("-f").arg(format_str);
+            cmd.arg("-f").arg(video_selector(&options.video_quality));
             if options.format != "mp4" {
                 cmd.arg("--recode-video").arg(&options.format);
             }
         }
     }
+}
 
-    cmd.arg(&url);
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+/// Parse one line of yt-dlp output into a progress update, if it is one.
+fn parse_progress_line(line: &str) -> Option<ProgressUpdate> {
+    if line.starts_with('{') && line.ends_with('}') {
+        let p: YtDlpProgressJson = serde_json::from_str(line).ok()?;
+        let total = p.total_bytes.or(p.total_bytes_estimate).unwrap_or(0);
+        let downloaded = p.downloaded_bytes.unwrap_or(0);
+        let percent = if total > 0 {
+            (downloaded as f32 / total as f32) * 100.0
+        } else {
+            0.0
+        };
+        let size_str = if total > 0 {
+            format!("{} / {}", format_bytes(downloaded), format_bytes(total))
+        } else {
+            format_bytes(downloaded)
+        };
+        Some(ProgressUpdate {
+            percent,
+            speed: format_bytes_per_second(p.speed.unwrap_or(0.0)),
+            eta: format_eta(p.eta.unwrap_or(0.0)),
+            size_str,
+            status: p.status.unwrap_or_else(|| "downloading".to_string()),
+        })
+    } else if let Some(rest) = line.strip_prefix('[') {
+        // Stage line like "[download] ..." -> show the stage name.
+        let stage = rest.split(']').next().unwrap_or("downloading").to_string();
+        Some(ProgressUpdate {
+            status: stage,
+            ..Default::default()
+        })
+    } else {
+        None
     }
+}
 
-    let mut child = cmd.spawn()?;
-    let stdout = child.stdout.take().context("No stdout")?;
+pub async fn start_download(
+    url: String,
+    options: DownloadOptions,
+    tx: mpsc::Sender<ProgressUpdate>,
+    cancel_flag: Arc<AtomicBool>,
+) -> Result<()> {
+    let mut child = build_command(&url, &options)
+        .spawn()
+        .context("failed to launch yt-dlp")?;
+    let stdout = child.stdout.take().context("no stdout from yt-dlp")?;
     let mut reader = BufReader::new(stdout).lines();
 
     loop {
-        // Cooperative cancellation: kill the child process if requested.
         if cancel_flag.load(Ordering::Relaxed) {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
+            kill_child(&mut child).await;
             anyhow::bail!("Download cancelled.");
         }
 
-        // Poll the next line with a timeout so the cancel flag is checked
-        // even when yt-dlp emits no output for a while.
-        let line = match tokio::time::timeout(Duration::from_millis(250), reader.next_line()).await {
+        // Time-boxed read so the cancel flag is checked even during silence.
+        let line = match tokio::time::timeout(POLL_INTERVAL, reader.next_line()).await {
             Ok(Ok(Some(line))) => line,
-            Ok(Ok(None)) => break,
-            Ok(Err(_)) => break,
-            Err(_) => continue, // timeout, re-check cancel flag
+            Ok(Ok(None)) | Ok(Err(_)) => break,
+            Err(_) => continue, // timeout -> re-check cancel
         };
-        let line = line.trim();
-        if line.starts_with('{') && line.ends_with('}') {
-            if let Ok(prog_json) = serde_json::from_str::<YtDlpProgressJson>(line) {
-                let total = prog_json.total_bytes.or(prog_json.total_bytes_estimate).unwrap_or(0);
-                let downloaded = prog_json.downloaded_bytes.unwrap_or(0);
-                let percent = if total > 0 {
-                    (downloaded as f32 / total as f32) * 100.0
-                } else {
-                    0.0
-                };
-                let speed_val = prog_json.speed.unwrap_or(0.0);
-                let speed_str = format_bytes_per_second(speed_val);
-                let eta_val = prog_json.eta.unwrap_or(0.0);
-                let eta_str = format_eta(eta_val);
-                let size_str = if total > 0 {
-                    format!("{} / {}", format_bytes(downloaded), format_bytes(total))
-                } else {
-                    format_bytes(downloaded)
-                };
-                let status_str = prog_json.status.unwrap_or_else(|| "downloading".to_string());
 
-                let _ = tx
-                    .send(ProgressUpdate {
-                        percent,
-                        speed: speed_str,
-                        eta: eta_str,
-                        size_str,
-                        status: status_str,
-                    })
-                    .await;
-            }
-        } else if line.starts_with('[') {
-            let stage = if let Some(end_idx) = line.find(']') {
-                line[1..end_idx].to_string()
-            } else {
-                "downloading".to_string()
-            };
-            let _ = tx
-                .send(ProgressUpdate {
-                    percent: 0.0,
-                    speed: "".to_string(),
-                    eta: "".to_string(),
-                    size_str: "".to_string(),
-                    status: stage,
-                })
-                .await;
+        if let Some(update) = parse_progress_line(line.trim()) {
+            let _ = tx.send(update).await;
         }
     }
 
     if cancel_flag.load(Ordering::Relaxed) {
-        let _ = child.start_kill();
-        let _ = child.wait().await;
+        kill_child(&mut child).await;
         anyhow::bail!("Download cancelled.");
     }
 
     let status = child.wait().await?;
-    if !status.success() {
-        anyhow::bail!("Download failed with status: {}", status);
+    anyhow::ensure!(status.success(), "Download failed with status: {status}");
+    Ok(())
+}
+
+/// Terminate the yt-dlp child process and reap it.
+async fn kill_child(child: &mut tokio::process::Child) {
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::options::DownloadOptions;
+
+    #[test]
+    fn formats_bytes() {
+        assert_eq!(format_bytes(0), "Unknown size");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1536), "1.50 KB");
+        assert_eq!(format_bytes(5 * 1024 * 1024), "5.00 MB");
     }
 
-    Ok(())
+    #[test]
+    fn formats_speed_and_eta() {
+        assert_eq!(format_bytes_per_second(0.0), "0 B/s");
+        assert_eq!(format_bytes_per_second(2.0 * 1024.0 * 1024.0), "2.00 MB/s");
+        assert_eq!(format_eta(0.0), "Unknown");
+        assert_eq!(format_eta(65.0), "01:05");
+        assert_eq!(format_eta(3661.0), "01:01:01");
+    }
+
+    #[test]
+    fn video_selector_respects_quality() {
+        assert_eq!(video_selector("best"), "bv*");
+        assert_eq!(video_selector("1080"), "bv*[height<=1080]");
+    }
+
+    #[test]
+    fn output_template_always_has_ext() {
+        let mut o = DownloadOptions::default();
+        o.output_dir = "C:/out".into();
+        o.filename_template = "%(title)s".into();
+        assert_eq!(output_template(&o), "C:/out/%(title)s.%(ext)s");
+
+        o.filename_template = String::new();
+        assert_eq!(output_template(&o), "C:/out/%(title)s.%(ext)s");
+
+        o.filename_template = "%(title)s.%(ext)s".into();
+        assert_eq!(output_template(&o), "C:/out/%(title)s.%(ext)s");
+    }
+
+    #[test]
+    fn parses_json_progress() {
+        let line = r#"{"downloaded_bytes":50,"total_bytes":100,"speed":1048576.0,"eta":30,"status":"downloading"}"#;
+        let p = parse_progress_line(line).expect("progress");
+        assert_eq!(p.percent, 50.0);
+        assert_eq!(p.speed, "1.00 MB/s");
+        assert_eq!(p.eta, "00:30");
+        assert_eq!(p.size_str, "50 B / 100 B");
+    }
+
+    #[test]
+    fn parses_stage_line() {
+        let p = parse_progress_line("[ExtractAudio] Converting").expect("stage");
+        assert_eq!(p.status, "ExtractAudio");
+        assert_eq!(p.percent, 0.0);
+    }
+
+    #[test]
+    fn ignores_plain_lines() {
+        assert!(parse_progress_line("just some text").is_none());
+    }
 }

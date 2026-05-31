@@ -1,0 +1,173 @@
+//! Self-update for the Rubix app and the bundled `yt-dlp` binary.
+
+use anyhow::{Context, Result};
+use std::path::{Path, PathBuf};
+
+const GITHUB_REPO: &str = "adxptived/Rubix";
+const USER_AGENT: &str = "rubix-updater";
+
+/// Shared HTTP client with the GitHub-required user agent.
+fn http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .build()
+        .context("failed to build HTTP client")
+}
+
+/// Directory that holds the running executable (and the `bin/` folder).
+fn exe_dir() -> Result<PathBuf> {
+    let exe = std::env::current_exe().context("cannot locate current exe")?;
+    Ok(exe
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(".")))
+}
+
+/// Check GitHub for a newer Rubix release.
+/// Returns `Some(version)` if an update is available, `None` if up to date.
+pub async fn check_for_updates() -> Result<Option<String>> {
+    #[derive(serde::Deserialize)]
+    struct GithubRelease {
+        tag_name: String,
+    }
+
+    let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+    let release: GithubRelease = http_client()?
+        .get(&url)
+        .send()
+        .await
+        .context("release request failed")?
+        .error_for_status()
+        .context("GitHub returned an error status")?
+        .json()
+        .await
+        .context("failed to parse release JSON")?;
+
+    let latest = release.tag_name.trim_start_matches('v').to_string();
+    let current = env!("CARGO_PKG_VERSION");
+    Ok((latest != current).then_some(latest))
+}
+
+/// Download the new Rubix executable and hand off to a helper script that
+/// swaps it in once this process exits. On success this function never returns
+/// (the process exits); any error is reported to the caller.
+pub async fn run_self_update(latest_version: &str) -> Result<()> {
+    let download_url = format!(
+        "https://github.com/{GITHUB_REPO}/releases/download/v{latest_version}/yt-downloader.exe"
+    );
+
+    let bytes = http_client()?
+        .get(&download_url)
+        .send()
+        .await
+        .context("download request failed")?
+        .error_for_status()
+        .context("download returned an error status")?
+        .bytes()
+        .await
+        .context("failed to read downloaded bytes")?;
+
+    let current_exe = std::env::current_exe().context("cannot locate current exe")?;
+    let new_exe = current_exe.with_extension("new");
+    std::fs::write(&new_exe, &bytes).context("failed to write new exe")?;
+
+    swap_and_restart(&current_exe, &new_exe)
+}
+
+/// Update the bundled `bin/yt-dlp.exe` in place using yt-dlp's own `-U`, or by
+/// downloading the latest release if no local copy is present.
+pub async fn update_yt_dlp() -> Result<()> {
+    let bin = exe_dir()?.join("bin").join("yt-dlp.exe");
+
+    if bin.exists() {
+        // yt-dlp can update itself.
+        run_hidden(&bin, &["-U"]).await
+    } else {
+        download_yt_dlp(&bin).await
+    }
+}
+
+async fn download_yt_dlp(dest: &Path) -> Result<()> {
+    let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+    let bytes = http_client()?
+        .get(url)
+        .send()
+        .await
+        .context("yt-dlp download failed")?
+        .error_for_status()
+        .context("yt-dlp download returned an error status")?
+        .bytes()
+        .await
+        .context("failed to read yt-dlp bytes")?;
+
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    std::fs::write(dest, &bytes).context("failed to write yt-dlp.exe")?;
+    Ok(())
+}
+
+/// Run an external command without spawning a console window.
+async fn run_hidden(program: &Path, args: &[&str]) -> Result<()> {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args);
+
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+
+    let status = cmd.status().await.context("failed to run command")?;
+    anyhow::ensure!(status.success(), "command exited with {status}");
+    Ok(())
+}
+
+/// Write a tiny helper script that replaces the running exe with the freshly
+/// downloaded one, then exit so the swap can happen.
+fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
+    let dir = current_exe
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let cur = current_exe
+            .file_name()
+            .context("bad exe name")?
+            .to_string_lossy()
+            .into_owned();
+        let new = new_exe
+            .file_name()
+            .context("bad new exe name")?
+            .to_string_lossy()
+            .into_owned();
+
+        let script = format!(
+            "@echo off\r\n\
+             timeout /t 1 /nobreak > NUL\r\n\
+             del \"{cur}\"\r\n\
+             ren \"{new}\" \"{cur}\"\r\n\
+             start \"\" \"{cur}\"\r\n\
+             del \"%~f0\"\r\n"
+        );
+        let script_path = dir.join("update.bat");
+        std::fs::write(&script_path, script).context("failed to write update script")?;
+
+        std::process::Command::new("cmd")
+            .args(["/c", "update.bat"])
+            .current_dir(&dir)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn()
+            .context("failed to launch update script")?;
+    }
+
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(new_exe, current_exe).context("failed to swap exe")?;
+    }
+
+    std::process::exit(0);
+}

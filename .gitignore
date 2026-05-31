@@ -4,3 +4,9 @@
 /ffmpeg_ext
 *.zip
 *.json
+.superpowers/
+_fix_*.py
+_patch*.py
+screen.png
+target-codex*/
+yt-downloader/
