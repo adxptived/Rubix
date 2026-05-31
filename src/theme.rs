@@ -19,12 +19,12 @@ pub const SUCCESS: egui::Color32 = egui::Color32::from_rgb(0xb2, 0xc2, 0xc1); //
 pub const DANGER: egui::Color32 = egui::Color32::from_rgb(200, 80, 80);
 
 // ── Dark palette ───────────────────────────────────────────────────────
-pub const DARK_BG: egui::Color32 = egui::Color32::from_rgb(0x2b, 0x2b, 0x2b); // #2b2b2b Summer Concrete
-pub const DARK_SURFACE: egui::Color32 = egui::Color32::from_rgb(0x15, 0x15, 0x18); // #151518 Shoe Wax
-pub const DARK_SURFACE_HOVER: egui::Color32 = egui::Color32::from_rgb(0x55, 0x59, 0x5b); // #55595b Necron Compound
-pub const DARK_BORDER: egui::Color32 = egui::Color32::from_rgb(0x55, 0x59, 0x5b); // #55595b Necron Compound
-pub const DARK_TEXT: egui::Color32 = egui::Color32::from_rgb(0xd7, 0xeb, 0xe9); // #d7ebe9 Water Squirt
-pub const DARK_TEXT_SEC: egui::Color32 = egui::Color32::from_rgb(0x84, 0x8d, 0x8d); // #848d8d Misty Blue
+pub const DARK_BG: egui::Color32 = egui::Color32::from_rgb(0x18, 0x1a, 0x1b);
+pub const DARK_SURFACE: egui::Color32 = egui::Color32::from_rgb(0x22, 0x25, 0x27);
+pub const DARK_SURFACE_HOVER: egui::Color32 = egui::Color32::from_rgb(0x2f, 0x34, 0x36);
+pub const DARK_BORDER: egui::Color32 = egui::Color32::from_rgb(0x4b, 0x55, 0x58);
+pub const DARK_TEXT: egui::Color32 = egui::Color32::from_rgb(0xf2, 0xf7, 0xf6);
+pub const DARK_TEXT_SEC: egui::Color32 = egui::Color32::from_rgb(0xc0, 0xcb, 0xc9);
 
 // ── Light palette ──────────────────────────────────────────────────────
 pub const LIGHT_BG: egui::Color32 = egui::Color32::from_rgb(252, 252, 253); // #fcfcfd Brilliance
