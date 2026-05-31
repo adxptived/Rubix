@@ -45,7 +45,7 @@ fn main() {
         .with_window(
             dioxus::desktop::WindowBuilder::new()
                 .with_title("Rubix")
-                .with_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 665.0))
+                .with_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 685.0))
                 .with_resizable(false)
         )
         .with_menu(None);
