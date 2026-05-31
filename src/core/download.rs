@@ -2,6 +2,9 @@ use crate::ui::options::{DownloadMode, DownloadOptions};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
@@ -81,6 +84,7 @@ pub async fn start_download(
     url: String,
     options: DownloadOptions,
     tx: mpsc::Sender<ProgressUpdate>,
+    cancel_flag: Arc<AtomicBool>,
 ) -> Result<()> {
     let exe_path = std::env::current_exe()?;
     let bin_dir = exe_path.parent().context("No parent dir")?.join("bin");
@@ -196,7 +200,22 @@ pub async fn start_download(
     let stdout = child.stdout.take().context("No stdout")?;
     let mut reader = BufReader::new(stdout).lines();
 
-    while let Ok(Some(line)) = reader.next_line().await {
+    loop {
+        // Cooperative cancellation: kill the child process if requested.
+        if cancel_flag.load(Ordering::Relaxed) {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            anyhow::bail!("Download cancelled.");
+        }
+
+        // Poll the next line with a timeout so the cancel flag is checked
+        // even when yt-dlp emits no output for a while.
+        let line = match tokio::time::timeout(Duration::from_millis(250), reader.next_line()).await {
+            Ok(Ok(Some(line))) => line,
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) => break,
+            Err(_) => continue, // timeout, re-check cancel flag
+        };
         let line = line.trim();
         if line.starts_with('{') && line.ends_with('}') {
             if let Ok(prog_json) = serde_json::from_str::<YtDlpProgressJson>(line) {
@@ -244,6 +263,12 @@ pub async fn start_download(
                 })
                 .await;
         }
+    }
+
+    if cancel_flag.load(Ordering::Relaxed) {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        anyhow::bail!("Download cancelled.");
     }
 
     let status = child.wait().await?;
