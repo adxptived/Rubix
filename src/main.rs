@@ -41,6 +41,25 @@ fn main() {
     let _ = INITIAL_URL.set(initial_url);
     let _ = INITIAL_OUTPUT_DIR.set(output_dir);
 
+    let custom_html = r#"
+        <!DOCTYPE html>
+        <html style="background-color: #181a1b;">
+        <head>
+            <title>Rubix</title>
+            <style>
+                html, body {
+                    background-color: #181a1b !important;
+                    margin: 0;
+                    padding: 0;
+                }
+            </style>
+        </head>
+        <body style="background-color: #181a1b;">
+            <div id="main"></div>
+        </body>
+        </html>
+    "#;
+
     let config = dioxus::desktop::Config::new()
         .with_window(
             dioxus::desktop::WindowBuilder::new()
@@ -49,7 +68,8 @@ fn main() {
                 .with_resizable(false)
         )
         .with_menu(None)
-        .with_background_color((24, 26, 27, 255));
+        .with_background_color((24, 26, 27, 255))
+        .with_custom_index(custom_html.to_string());
 
     dioxus::LaunchBuilder::desktop()
         .with_cfg(config)
