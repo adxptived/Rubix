@@ -305,23 +305,38 @@ impl eframe::App for YtDownloaderApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
+
+            // URL bar is rendered in EVERY state so the input never disappears.
+            let is_fetching = matches!(self.status, AppStatus::Fetching);
+            let is_downloading = matches!(self.status, AppStatus::Downloading(_, _));
             ui.horizontal(|ui| {
                 ui.label("URL:");
-                ui.add(
+                ui.add_enabled(
+                    !is_downloading,
                     egui::TextEdit::singleline(&mut self.url)
                         .desired_width(ui.available_width() - 110.0)
                         .margin(egui::vec2(8.0, 6.0)),
                 );
 
-                if ui.button("Paste").clicked() {
+                if ui
+                    .add_enabled(!is_downloading, egui::Button::new("Paste"))
+                    .on_hover_text("Paste a YouTube link from the clipboard")
+                    .clicked()
+                {
                     if let Some(text) = read_clipboard() {
-                        self.url = text.trim().to_string();
+                        if is_valid_youtube_url(&text) {
+                            self.url = text.trim().to_string();
+                        } else {
+                            self.status = AppStatus::Error(
+                                "Clipboard does not contain a valid YouTube link.".to_string(),
+                            );
+                        }
                     }
                 }
 
-                let is_fetching = matches!(self.status, AppStatus::Fetching);
                 if ui
-                    .add_enabled(!is_fetching, egui::Button::new("Find"))
+                    .add_enabled(!is_fetching && !is_downloading, egui::Button::new("Find"))
+                    .on_hover_text("Fetch video info")
                     .clicked()
                     && !self.url.is_empty()
                 {
@@ -341,8 +356,10 @@ impl eframe::App for YtDownloaderApp {
                 }
                 AppStatus::Fetching => {
                     ui.centered_and_justified(|ui| {
-                        ui.spinner();
-                        ui.label(egui::RichText::new("Fetching metadata...").size(16.0));
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(egui::RichText::new("Fetching metadata...").size(16.0));
+                        });
                     });
                 }
                 AppStatus::Ready => {
