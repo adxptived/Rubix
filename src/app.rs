@@ -183,13 +183,20 @@ impl eframe::App for YtDownloaderApp {
             }
             for event in &i.events {
                 if let egui::Event::Paste(text) = event {
-                    let u = text.trim().to_lowercase();
-                    if u.starts_with("http") {
+                    if is_valid_youtube_url(text) {
                         pasted_url = Some(text.trim().to_string());
                     }
                 }
-                if let egui::Event::Key { pressed: true, modifiers, .. } = event {
-                    if modifiers.command {
+                // Only react to the actual paste shortcut (Ctrl/Cmd+V),
+                // not to every modifier combination (Ctrl+C, Ctrl+A, ...).
+                if let egui::Event::Key {
+                    key: egui::Key::V,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    if modifiers.command || modifiers.ctrl {
                         try_paste = true;
                     }
                 }
@@ -198,11 +205,8 @@ impl eframe::App for YtDownloaderApp {
 
         if try_paste {
             if let Some(text) = read_clipboard() {
-                let u = text.trim().to_lowercase();
-                if u.starts_with("http") && (u.contains("youtube.com") || u.contains("youtu.be")) {
-                    if self.url != text.trim() {
-                        pasted_url = Some(text.trim().to_string());
-                    }
+                if is_valid_youtube_url(&text) && self.url != text.trim() {
+                    pasted_url = Some(text.trim().to_string());
                 }
             }
         }
