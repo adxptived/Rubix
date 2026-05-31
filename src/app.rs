@@ -544,7 +544,7 @@ impl YtDownloaderApp {
                     .stroke(egui::Stroke::new(1.0, pal.border)),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_centered(|ui| {
                     // Logo mark
                     ui.label(egui::RichText::new("▶").size(18.0).color(pal.accent));
                     ui.add_space(4.0);
