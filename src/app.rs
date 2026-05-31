@@ -168,7 +168,17 @@ impl eframe::App for YtDownloaderApp {
                     self.status = AppStatus::Done;
                 }
                 AppMessage::DownloadError(err) => {
-                    self.status = AppStatus::Error(err);
+                    // A user-initiated cancellation is not a failure: go back to
+                    // the Ready screen if we still have metadata, otherwise Idle.
+                    if err.contains("cancelled") {
+                        self.status = if self.metadata.is_some() {
+                            AppStatus::Ready
+                        } else {
+                            AppStatus::Idle
+                        };
+                    } else {
+                        self.status = AppStatus::Error(err);
+                    }
                 }
             }
         }
