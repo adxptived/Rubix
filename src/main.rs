@@ -53,6 +53,8 @@ fn main() {
     dioxus::LaunchBuilder::desktop()
         .with_cfg(config)
         .launch(app);
+
+    std::process::exit(0);
 }
 
 fn app() -> Element {

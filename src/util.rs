@@ -60,6 +60,7 @@ pub fn capitalize(s: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn pretty_video(v: &str) -> String {
     match v {
         "best" => "Best".to_string(),
@@ -67,6 +68,7 @@ pub fn pretty_video(v: &str) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn pretty_audio(a: &str) -> String {
     match a {
         "best" => "Best".to_string(),
