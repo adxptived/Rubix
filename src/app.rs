@@ -422,7 +422,8 @@ impl eframe::App for YtDownloaderApp {
                             
                             if self.options.mode != DownloadMode::AudioOnly {
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("Video Quality:").color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new("Video Quality:").color(egui::Color32::GRAY))
+                                        .on_hover_text("Maximum video resolution to download");
                                     egui::ComboBox::from_id_source("video_quality")
                                         .selected_text(&self.options.video_quality)
                                         .width(80.0)
@@ -438,7 +439,8 @@ impl eframe::App for YtDownloaderApp {
 
                             if self.options.mode != DownloadMode::VideoOnly {
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("Audio Quality:").color(egui::Color32::GRAY));
+                                    ui.label(egui::RichText::new("Audio Quality:").color(egui::Color32::GRAY))
+                                        .on_hover_text("Target audio bitrate");
                                     egui::ComboBox::from_id_source("audio_quality")
                                         .selected_text(&self.options.audio_quality)
                                         .width(90.0)
@@ -452,7 +454,8 @@ impl eframe::App for YtDownloaderApp {
                             }
 
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new("Format:").color(egui::Color32::GRAY));
+                                ui.label(egui::RichText::new("Format:").color(egui::Color32::GRAY))
+                                    .on_hover_text("Output container / file format");
                                 egui::ComboBox::from_id_source("format")
                                     .selected_text(&self.options.format)
                                     .width(70.0)
