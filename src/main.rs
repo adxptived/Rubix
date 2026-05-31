@@ -48,7 +48,8 @@ fn main() {
                 .with_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 685.0))
                 .with_resizable(false)
         )
-        .with_menu(None);
+        .with_menu(None)
+        .with_background_color((24, 26, 27, 255));
 
     dioxus::LaunchBuilder::desktop()
         .with_cfg(config)
