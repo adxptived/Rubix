@@ -276,9 +276,8 @@ impl eframe::App for YtDownloaderApp {
                     }
 
                     ui.add_space(8.0);
-                    if ui.button("Update yt-dlp").clicked() {
-                        // TODO: trigger update task
-                    }
+                    ui.add_enabled(false, egui::Button::new("Update yt-dlp"))
+                        .on_disabled_hover_text("Coming soon");
                     ui.add_space(12.0);
 
                     ui.separator();
