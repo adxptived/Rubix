@@ -495,10 +495,12 @@ impl eframe::App for YtDownloaderApp {
                             );
                             if download_btn.clicked() {
                                 self.status = AppStatus::Downloading(0.0, "Starting...".to_string());
+                                self.cancel_flag.store(false, Ordering::Relaxed);
                                 let tx = self.tx.clone();
                                 let url = self.url.clone();
                                 let options = self.options.clone();
                                 let ctx_clone = ctx.clone();
+                                let cancel_flag = self.cancel_flag.clone();
 
                                 tokio::spawn(async move {
                                     let (progress_tx, mut progress_rx) = mpsc::channel(32);
@@ -512,7 +514,7 @@ impl eframe::App for YtDownloaderApp {
                                         }
                                     });
 
-                                    match start_download(url, options, progress_tx).await {
+                                    match start_download(url, options, progress_tx, cancel_flag).await {
                                         Ok(_) => {
                                             let _ = tx.send(AppMessage::DownloadComplete).await;
                                         }
