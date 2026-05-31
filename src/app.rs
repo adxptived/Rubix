@@ -1115,7 +1115,7 @@ impl YtDownloaderApp {
         let mut app_install_requested: Option<String> = None;
 
         let mut is_open = self.show_settings;
-        egui::Window::new("  ⚙  Settings")
+        let win_resp = egui::Window::new("  ⚙  Settings")
             .collapsible(false)
             .resizable(false)
             .fixed_size([400.0, 0.0]) // width fixed, height auto
@@ -1282,6 +1282,16 @@ impl YtDownloaderApp {
                 ui.add_space(theme::SP_4);
             });
         self.show_settings = is_open;
+
+        // Keep the settings window strictly above the dimmed backdrop. Both
+        // the overlay and the window live in Order::Middle, and repeatedly
+        // toggling Settings can reshuffle same-order areas by focus recency,
+        // which previously let the backdrop paint over the window and dim the
+        // whole app. Pinning the window to the top of its layer every frame
+        // makes the stacking deterministic regardless of click history.
+        if let Some(win_resp) = win_resp {
+            ctx.move_to_top(win_resp.response.layer_id);
+        }
 
         // Execute requested update actions outside the UI closure.
         if ytdlp_update_requested {
