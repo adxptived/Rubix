@@ -820,11 +820,11 @@ body {
 }
 
 .modal-body {
-  padding: 16px;
+  padding: 12px 16px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 }
 
 .settings-row {
