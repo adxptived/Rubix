@@ -492,7 +492,7 @@ impl eframe::App for YtDownloaderApp {
                             let download_btn = ui.add_sized(
                                 [200.0, 40.0],
                                 egui::Button::new(egui::RichText::new("Download").size(18.0).strong())
-                            );
+                            ).on_hover_text("Start downloading with the selected options");
                             if download_btn.clicked() {
                                 self.status = AppStatus::Downloading(0.0, "Starting...".to_string());
                                 self.cancel_flag.store(false, Ordering::Relaxed);
@@ -530,34 +530,83 @@ impl eframe::App for YtDownloaderApp {
                     }
                 }
                 AppStatus::Downloading(percent, status) => {
-                    ui.centered_and_justified(|ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.label(status);
-                            let progress = *percent / 100.0;
-                            ui.add(egui::ProgressBar::new(progress).show_percentage());
+                    let mut cancel_requested = false;
+                    let indeterminate = *percent <= 0.0;
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(24.0);
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new(status).size(15.0));
                         });
+                        ui.add_space(12.0);
+
+                        let bar = if indeterminate {
+                            // Indeterminate: animated pulse so it never looks frozen at 0%.
+                            egui::ProgressBar::new(0.0)
+                                .animate(true)
+                                .desired_width(320.0)
+                                .text("Preparing...")
+                        } else {
+                            egui::ProgressBar::new(*percent / 100.0)
+                                .desired_width(320.0)
+                                .show_percentage()
+                        };
+                        ui.add(bar);
+                        ctx.request_repaint(); // keep the pulse/percent animating
+
+                        ui.add_space(16.0);
+                        if ui
+                            .add_sized([120.0, 32.0], egui::Button::new("Cancel"))
+                            .on_hover_text("Stop the current download")
+                            .clicked()
+                        {
+                            cancel_requested = true;
+                        }
                     });
+                    if cancel_requested {
+                        self.cancel_flag.store(true, Ordering::Relaxed);
+                        self.status = AppStatus::Downloading(*percent, "Cancelling...".to_string());
+                    }
                 }
                 AppStatus::Done => {
-                    ui.centered_and_justified(|ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.label("Download complete!");
-                            if ui.button("Open Folder").clicked() {
-                                let _ = open::that(&self.options.output_dir);
-                            }
-                            if ui.button("Back").clicked() {
-                                self.status = AppStatus::Idle;
-                                self.url.clear();
-                                self.metadata = None;
-                            }
-                        });
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(24.0);
+                        ui.label(egui::RichText::new("\u{2714} Download complete!").size(18.0).strong());
+                        ui.add_space(16.0);
+                        // Primary CTA
+                        if ui
+                            .add_sized([200.0, 40.0], egui::Button::new(egui::RichText::new("Open Folder").size(16.0).strong()))
+                            .on_hover_text("Open the output folder")
+                            .clicked()
+                        {
+                            let _ = open::that(&self.options.output_dir);
+                        }
+                        ui.add_space(8.0);
+                        // Secondary action
+                        if ui.button("Back").clicked() {
+                            self.status = AppStatus::Idle;
+                            self.url.clear();
+                            self.metadata = None;
+                            self.thumbnail_texture = None;
+                        }
                     });
                 }
                 AppStatus::Error(err) => {
-                    ui.colored_label(egui::Color32::RED, format!("Error: {}", err));
-                    if ui.button("Retry").clicked() {
-                        self.status = AppStatus::Idle;
-                    }
+                    let err = err.clone();
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(24.0);
+                        ui.label(egui::RichText::new("Something went wrong").size(18.0).strong());
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(&err).color(egui::Color32::GRAY));
+                        ui.add_space(16.0);
+                        if ui
+                            .add_sized([160.0, 36.0], egui::Button::new(egui::RichText::new("Retry").strong()))
+                            .clicked()
+                        {
+                            self.status = AppStatus::Idle;
+                        }
+                    });
                 }
             }
         });
