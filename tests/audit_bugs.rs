@@ -696,7 +696,7 @@ fn audit_ffmpeg_rs_placeholder_missing() {
 fn audit_embed_metadata_silently_ignored_for_some_formats() {
     let src = std::fs::read_to_string("src/core/download.rs").unwrap();
     assert!(src.contains("if options.embed_metadata {"));
-    assert!(src.contains("cmd.arg(\"--embed-metadata\");"));
+    assert!(src.contains("\"--embed-metadata\""));
     assert!(!src.contains("warn_embed_unsupported"),
         "no UI warning for formats that ignore embed flags");
 }

@@ -273,6 +273,7 @@ pub fn playlist_items_arg(items: &[usize]) -> Option<String> {
 
 /// Embedding a thumbnail requires ffmpeg *and* a non-audio-only output —
 /// otherwise yt-dlp will fail with an opaque exit code.
+#[allow(dead_code)]
 pub fn should_embed_thumbnail(
     options: &DownloadOptions,
     ffmpeg: Option<&std::path::Path>,
@@ -286,92 +287,101 @@ pub fn should_embed_thumbnail(
     true
 }
 
-/// Build the yt-dlp command with all selected options applied.
+/// Build the complete argument list for a yt-dlp invocation, independent
+/// of filesystem state. The returned `Vec<String>` contains every
+/// argument that will be passed to yt-dlp, **excluding** the binary
+/// path itself and `--ffmpeg-location` (which depends on a runtime
+/// filesystem lookup).
 ///
-/// Returns `None` if the bundled yt-dlp binary is not found — the
-/// caller must report this to the user rather than silently falling
-/// back to a PATH lookup.
-fn build_command(url: &str, options: &DownloadOptions) -> Option<Command> {
-    let yt_dlp_path = binaries::yt_dlp()?;
-    let mut cmd = Command::new(yt_dlp_path);
+/// `has_ffmpeg` controls whether `--embed-thumbnail` is permitted in
+/// audio-only mode (yt-dlp requires ffmpeg for that combination).
+pub(crate) fn build_command_args(
+    url: &str,
+    options: &DownloadOptions,
+    has_ffmpeg: bool,
+) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
 
-    cmd.args([
-        "--newline",
-        "--progress-template",
-        "%(progress)j",
-        "-N",
-        CONCURRENT_FRAGMENTS,
-        "--buffer-size",
-        BUFFER_SIZE,
-        // Don't abort the whole run on a single failed item in a playlist.
-        "--no-abort-on-error",
-        "--no-warnings",
-        // Resume partial downloads (e.g. after network interruption).
-        "--continue",
+    // Core flags that are always present.
+    args.extend([
+        "--newline".into(),
+        "--progress-template".into(),
+        "%(progress)j".into(),
+        "-N".into(),
+        CONCURRENT_FRAGMENTS.into(),
+        "--buffer-size".into(),
+        BUFFER_SIZE.into(),
+        "--no-abort-on-error".into(),
+        "--no-warnings".into(),
+        "--continue".into(),
     ]);
-    cmd.arg("-o").arg(output_template(options));
 
-    if let Some(ffmpeg) = binaries::ffmpeg() {
-        cmd.arg("--ffmpeg-location").arg(ffmpeg);
-    }
+    // Output template.
+    args.push("-o".into());
+    args.push(output_template(options));
+
+    // Embed metadata.
     if options.embed_metadata {
-        cmd.arg("--embed-metadata");
+        args.push("--embed-metadata".into());
     }
-    if should_embed_thumbnail(options, binaries::ffmpeg().as_deref()) {
-        cmd.arg("--embed-thumbnail");
+
+    // Embed thumbnail — requires ffmpeg in audio-only mode.
+    let embed_thumb = options.embed_thumbnail
+        && !(options.mode == DownloadMode::AudioOnly && !has_ffmpeg);
+    if embed_thumb {
+        args.push("--embed-thumbnail".into());
     }
+
+    // Subtitles.
     if options.download_subtitles {
         let langs = options.subtitle_languages.trim();
-        cmd.args([
-            "--write-subs",
-            "--embed-subs",
-            "--sub-langs",
-            if langs.is_empty() { "all" } else { langs },
+        args.extend([
+            "--write-subs".into(),
+            "--embed-subs".into(),
+            "--sub-langs".into(),
+            (if langs.is_empty() { "all" } else { langs }).into(),
         ]);
     }
+
+    // Rate limit.
     if let Some(rate) = options
         .limit_rate
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        // yt-dlp accepts patterns like "100K", "1.5M", "500". Validate
-        // to prevent argument injection via crafted rate strings.
         if is_valid_limit_rate(rate) {
-            cmd.arg("--limit-rate").arg(rate);
+            args.extend(["--limit-rate".into(), rate.into()]);
         } else {
             tracing::warn!(rate = %rate, "rejecting invalid limit_rate");
         }
     }
+
+    // Proxy.
     if let Some(proxy) = options
         .proxy
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        // Only allow well-formed proxy URLs with known schemes to
-        // prevent argument injection and unexpected network redirects.
         if is_valid_proxy(proxy) {
-            cmd.arg("--proxy").arg(proxy);
+            args.extend(["--proxy".into(), proxy.into()]);
         } else {
             tracing::warn!(proxy = %proxy, "rejecting invalid proxy URL");
         }
     }
+
+    // Download sections.
     if let Some(sec) = options
         .download_sections
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        // Reject malformed sections before spawning yt-dlp. The
-        // helper accepts a comma-separated list of "start-end" or
-        // "*HH:MM:SS-HH:MM:SS" entries; anything else returns None
-        // and we tell the user rather than letting yt-dlp barf with
-        // its own (terser) error message.
         match crate::util::validate_download_sections(sec) {
             Some(parts) => {
                 for part in parts {
-                    cmd.arg("--download-sections").arg(part);
+                    args.extend(["--download-sections".into(), part]);
                 }
             }
             None => {
@@ -379,13 +389,39 @@ fn build_command(url: &str, options: &DownloadOptions) -> Option<Command> {
             }
         }
     }
+
+    // Playlist items.
     if let Some(items) = playlist_items_arg(&options.playlist_items) {
-        cmd.arg("--playlist-items").arg(items);
+        args.extend(["--playlist-items".into(), items]);
     }
 
-    apply_format_selection(&mut cmd, options);
+    // Format / quality selection.
+    args.extend(format_selection_args(options));
 
-    cmd.arg(url).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // URL is always the last argument.
+    args.push(url.into());
+
+    args
+}
+
+/// Build the yt-dlp command with all selected options applied.
+///
+/// Returns `None` if the bundled yt-dlp binary is not found — the
+/// caller must report this to the user rather than silently falling
+/// back to a PATH lookup.
+fn build_command(url: &str, options: &DownloadOptions) -> Option<Command> {
+    let yt_dlp_path = binaries::yt_dlp()?;
+    let ffmpeg = binaries::ffmpeg();
+    let has_ffmpeg = ffmpeg.is_some();
+    let mut cmd = Command::new(yt_dlp_path);
+
+    if let Some(ffmpeg_path) = ffmpeg {
+        cmd.arg("--ffmpeg-location").arg(ffmpeg_path);
+    }
+
+    cmd.args(build_command_args(url, options, has_ffmpeg));
+
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
@@ -410,27 +446,39 @@ fn video_selector(quality: &str) -> String {
     }
 }
 
-fn apply_format_selection(cmd: &mut Command, options: &DownloadOptions) {
+/// Return the format/quality arguments for yt-dlp based on the selected
+/// download mode. Pure function with no filesystem side-effects.
+pub(crate) fn format_selection_args(options: &DownloadOptions) -> Vec<String> {
+    let mut args = Vec::new();
     match options.mode {
         DownloadMode::VideoAndAudio => {
-            cmd.arg("-f")
-                .arg(format!("{}+ba/b", video_selector(&options.video_quality)));
-            cmd.arg("--merge-output-format").arg(&options.format);
+            args.extend([
+                "-f".into(),
+                format!("{}+ba/b", video_selector(&options.video_quality)),
+                "--merge-output-format".into(),
+                options.format.clone(),
+            ]);
         }
         DownloadMode::AudioOnly => {
-            cmd.arg("-x").arg("--audio-format").arg(&options.format);
+            args.extend([
+                "-x".into(),
+                "--audio-format".into(),
+                options.format.clone(),
+            ]);
             if options.audio_quality != "best" {
-                cmd.arg("--audio-quality").arg(&options.audio_quality);
+                args.extend(["--audio-quality".into(), options.audio_quality.clone()]);
             }
         }
         DownloadMode::VideoOnly => {
-            cmd.arg("-f").arg(video_selector(&options.video_quality));
+            args.extend(["-f".into(), video_selector(&options.video_quality)]);
             if options.format != "mp4" {
-                cmd.arg("--recode-video").arg(&options.format);
+                args.extend(["--recode-video".into(), options.format.clone()]);
             }
         }
     }
+    args
 }
+
 
 /// Parse one line of yt-dlp output into a progress update, if it is one.
 fn parse_progress_line(raw_line: &str) -> Option<ProgressUpdate> {
@@ -809,5 +857,524 @@ mod tests {
         assert!(!is_valid_proxy("not a url"));
         assert!(!is_valid_proxy("ftp://proxy.example.com"));
         assert!(!is_valid_proxy("--flag"));
+    }
+
+    // ------------------------------------------------------------------
+    // Tests for build_command_args and format_selection_args
+    // ------------------------------------------------------------------
+
+    /// Helper: check that `args` contains `flag` somewhere.
+    fn has_flag(args: &[String], flag: &str) -> bool {
+        args.iter().any(|a| a == flag)
+    }
+
+    /// Helper: return the value immediately following `flag` in `args`.
+    fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .map(|s| s.as_str())
+    }
+
+    fn default_video_options() -> DownloadOptions {
+        DownloadOptions {
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        }
+    }
+
+    // 1. Default VideoAndAudio with best quality.
+    #[test]
+    fn build_args_video_and_audio_best_quality() {
+        let opts = default_video_options();
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert!(has_flag(&args, "-f"));
+        assert_eq!(flag_value(&args, "-f"), Some("bv*+ba/b"));
+        assert_eq!(flag_value(&args, "--merge-output-format"), Some("mp4"));
+    }
+
+    // 2. AudioOnly mode.
+    #[test]
+    fn build_args_audio_only() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::AudioOnly,
+            format: "mp3".into(),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert!(has_flag(&args, "-x"), "audio-only must include -x");
+        assert_eq!(flag_value(&args, "--audio-format"), Some("mp3"));
+        // Must NOT include a video format selector.
+        assert!(
+            !args.iter().any(|a| a.starts_with("bv*")),
+            "audio-only must not include video selector"
+        );
+        // No --merge-output-format in audio mode.
+        assert!(!has_flag(&args, "--merge-output-format"));
+    }
+
+    // 3. VideoOnly mode.
+    #[test]
+    fn build_args_video_only() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::VideoOnly,
+            format: "mp4".into(),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert!(has_flag(&args, "-f"));
+        assert_eq!(flag_value(&args, "-f"), Some("bv*"));
+        // No --merge-output-format in video-only mode.
+        assert!(!has_flag(&args, "--merge-output-format"));
+        // mp4 format should NOT trigger --recode-video (mp4 is the default).
+        assert!(!has_flag(&args, "--recode-video"));
+    }
+
+    // 3b. VideoOnly with non-mp4 format triggers --recode-video.
+    #[test]
+    fn build_args_video_only_non_mp4_recode() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::VideoOnly,
+            format: "webm".into(),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert!(has_flag(&args, "--recode-video"));
+        assert_eq!(flag_value(&args, "--recode-video"), Some("webm"));
+    }
+
+    // 4. VideoAndAudio with 1080p quality.
+    #[test]
+    fn build_args_video_and_audio_1080p() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::VideoAndAudio,
+            format: "mp4".into(),
+            video_quality: "1080".into(),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert_eq!(
+            flag_value(&args, "-f"),
+            Some("bv*[height<=1080]+ba/b"),
+            "1080p quality must use height filter"
+        );
+        assert_eq!(flag_value(&args, "--merge-output-format"), Some("mp4"));
+    }
+
+    // 5. Subtitles enabled.
+    #[test]
+    fn build_args_subtitles_enabled() {
+        let opts = DownloadOptions {
+            download_subtitles: true,
+            subtitle_languages: "en,fr".into(),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert!(has_flag(&args, "--write-subs"));
+        assert!(has_flag(&args, "--embed-subs"));
+        assert_eq!(flag_value(&args, "--sub-langs"), Some("en,fr"));
+    }
+
+    // 5b. Subtitles with empty languages default to "all".
+    #[test]
+    fn build_args_subtitles_empty_langs_default_to_all() {
+        let opts = DownloadOptions {
+            download_subtitles: true,
+            subtitle_languages: "".into(),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert_eq!(flag_value(&args, "--sub-langs"), Some("all"));
+    }
+
+    // 6. embed_metadata flag.
+    #[test]
+    fn build_args_embed_metadata() {
+        let opts = DownloadOptions {
+            embed_metadata: true,
+            output_dir: "/tmp/test".into(),
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(has_flag(&args, "--embed-metadata"));
+
+        // Disabled:
+        let opts2 = DownloadOptions {
+            embed_metadata: false,
+            output_dir: "/tmp/test".into(),
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args2 = build_command_args("https://youtube.com/watch?v=abc", &opts2, true);
+        assert!(!has_flag(&args2, "--embed-metadata"));
+    }
+
+    // 7. limit_rate.
+    #[test]
+    fn build_args_limit_rate() {
+        let opts = DownloadOptions {
+            limit_rate: Some("1.5M".into()),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert!(has_flag(&args, "--limit-rate"));
+        assert_eq!(flag_value(&args, "--limit-rate"), Some("1.5M"));
+    }
+
+    // 7b. Invalid limit_rate is rejected (no --limit-rate in args).
+    #[test]
+    fn build_args_invalid_limit_rate_rejected() {
+        let opts = DownloadOptions {
+            limit_rate: Some("--evil-flag".into()),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(!has_flag(&args, "--limit-rate"));
+    }
+
+    // 8. proxy.
+    #[test]
+    fn build_args_proxy() {
+        let opts = DownloadOptions {
+            proxy: Some("http://proxy.example.com:8080".into()),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+
+        assert!(has_flag(&args, "--proxy"));
+        assert_eq!(
+            flag_value(&args, "--proxy"),
+            Some("http://proxy.example.com:8080")
+        );
+    }
+
+    // 8b. Invalid proxy is rejected.
+    #[test]
+    fn build_args_invalid_proxy_rejected() {
+        let opts = DownloadOptions {
+            proxy: Some("ftp://not-allowed".into()),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(!has_flag(&args, "--proxy"));
+    }
+
+    // 9. Always-present core flags.
+    #[test]
+    fn build_args_always_includes_core_flags() {
+        let opts = default_video_options();
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, false);
+
+        assert!(has_flag(&args, "--newline"));
+        assert!(has_flag(&args, "--progress-template"));
+        assert_eq!(flag_value(&args, "--progress-template"), Some("%(progress)j"));
+        assert!(has_flag(&args, "--no-abort-on-error"));
+        assert!(has_flag(&args, "--continue"));
+        assert!(has_flag(&args, "--no-warnings"));
+        assert_eq!(flag_value(&args, "-N"), Some("8"));
+        assert_eq!(flag_value(&args, "--buffer-size"), Some("16M"));
+    }
+
+    // URL is always the last argument.
+    #[test]
+    fn build_args_url_is_last() {
+        let opts = default_video_options();
+        let url = "https://youtube.com/watch?v=test123";
+        let args = build_command_args(url, &opts, true);
+        assert_eq!(args.last().map(|s| s.as_str()), Some(url));
+    }
+
+    // Output template is included.
+    #[test]
+    fn build_args_includes_output_template() {
+        let opts = DownloadOptions {
+            output_dir: "/home/user/Videos".into(),
+            filename_template: "%(title)s.%(ext)s".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(has_flag(&args, "-o"));
+        assert_eq!(
+            flag_value(&args, "-o"),
+            Some("/home/user/Videos/%(title)s.%(ext)s")
+        );
+    }
+
+    // Embed thumbnail in video mode does not require ffmpeg.
+    #[test]
+    fn build_args_embed_thumbnail_video_no_ffmpeg() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::VideoAndAudio,
+            embed_thumbnail: true,
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, false);
+        assert!(
+            has_flag(&args, "--embed-thumbnail"),
+            "video mode should embed thumbnail even without ffmpeg"
+        );
+    }
+
+    // Embed thumbnail in audio-only mode requires ffmpeg.
+    #[test]
+    fn build_args_embed_thumbnail_audio_requires_ffmpeg() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::AudioOnly,
+            format: "mp3".into(),
+            embed_thumbnail: true,
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            ..Default::default()
+        };
+
+        // Without ffmpeg: must NOT include --embed-thumbnail.
+        let args_no_ffmpeg =
+            build_command_args("https://youtube.com/watch?v=abc", &opts, false);
+        assert!(
+            !has_flag(&args_no_ffmpeg, "--embed-thumbnail"),
+            "audio-only without ffmpeg must not embed thumbnail"
+        );
+
+        // With ffmpeg: must include --embed-thumbnail.
+        let args_with_ffmpeg =
+            build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(
+            has_flag(&args_with_ffmpeg, "--embed-thumbnail"),
+            "audio-only with ffmpeg should embed thumbnail"
+        );
+    }
+
+    // Playlist items are included when non-empty.
+    #[test]
+    fn build_args_playlist_items() {
+        let opts = DownloadOptions {
+            playlist_items: vec![1, 3, 5],
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/playlist?list=PLtest", &opts, true);
+        assert!(has_flag(&args, "--playlist-items"));
+        assert_eq!(flag_value(&args, "--playlist-items"), Some("1,3,5"));
+    }
+
+    // Download sections with valid input.
+    #[test]
+    fn build_args_download_sections() {
+        let opts = DownloadOptions {
+            download_sections: Some("00:01:00-00:02:00".into()),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(has_flag(&args, "--download-sections"));
+    }
+
+    // AudioOnly with non-best audio quality.
+    #[test]
+    fn build_args_audio_only_custom_quality() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::AudioOnly,
+            format: "mp3".into(),
+            audio_quality: "192K".into(),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(has_flag(&args, "--audio-quality"));
+        assert_eq!(flag_value(&args, "--audio-quality"), Some("192K"));
+    }
+
+    // AudioOnly with best audio quality omits --audio-quality.
+    #[test]
+    fn build_args_audio_only_best_quality_omits_flag() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::AudioOnly,
+            format: "mp3".into(),
+            audio_quality: "best".into(),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(
+            !has_flag(&args, "--audio-quality"),
+            "best audio quality should omit --audio-quality"
+        );
+    }
+
+    // format_selection_args unit tests.
+    #[test]
+    fn format_selection_video_and_audio() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::VideoAndAudio,
+            format: "mkv".into(),
+            video_quality: "720".into(),
+            ..Default::default()
+        };
+        let args = format_selection_args(&opts);
+        assert!(has_flag(&args, "-f"));
+        assert_eq!(flag_value(&args, "-f"), Some("bv*[height<=720]+ba/b"));
+        assert_eq!(flag_value(&args, "--merge-output-format"), Some("mkv"));
+    }
+
+    #[test]
+    fn format_selection_audio_only() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::AudioOnly,
+            format: "wav".into(),
+            audio_quality: "best".into(),
+            ..Default::default()
+        };
+        let args = format_selection_args(&opts);
+        assert!(has_flag(&args, "-x"));
+        assert_eq!(flag_value(&args, "--audio-format"), Some("wav"));
+        assert!(!has_flag(&args, "--audio-quality"));
+    }
+
+    #[test]
+    fn format_selection_video_only() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::VideoOnly,
+            format: "mp4".into(),
+            video_quality: "best".into(),
+            ..Default::default()
+        };
+        let args = format_selection_args(&opts);
+        assert_eq!(flag_value(&args, "-f"), Some("bv*"));
+        assert!(!has_flag(&args, "--recode-video"));
+    }
+
+    // No args leak when limit_rate / proxy / sections are empty strings.
+    #[test]
+    fn build_args_empty_optional_strings_ignored() {
+        let opts = DownloadOptions {
+            limit_rate: Some("".into()),
+            proxy: Some("  ".into()),
+            download_sections: Some("".into()),
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(!has_flag(&args, "--limit-rate"));
+        assert!(!has_flag(&args, "--proxy"));
+        assert!(!has_flag(&args, "--download-sections"));
+    }
+
+    // None optional fields produce no flags.
+    #[test]
+    fn build_args_none_optionals_ignored() {
+        let opts = DownloadOptions {
+            limit_rate: None,
+            proxy: None,
+            download_sections: None,
+            playlist_items: vec![],
+            output_dir: "/tmp/test".into(),
+            embed_metadata: false,
+            embed_thumbnail: false,
+            ..Default::default()
+        };
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        assert!(!has_flag(&args, "--limit-rate"));
+        assert!(!has_flag(&args, "--proxy"));
+        assert!(!has_flag(&args, "--download-sections"));
+        assert!(!has_flag(&args, "--playlist-items"));
+    }
+
+    // Full integration-ish test: all options enabled at once.
+    #[test]
+    fn build_args_all_options_combined() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::VideoAndAudio,
+            format: "mkv".into(),
+            video_quality: "1080".into(),
+            audio_quality: "best".into(),
+            codec: "best".into(),
+            output_dir: "/tmp/out".into(),
+            embed_metadata: true,
+            embed_thumbnail: true,
+            download_subtitles: true,
+            subtitle_languages: "en".into(),
+            limit_rate: Some("5M".into()),
+            proxy: Some("socks5://localhost:1080".into()),
+            filename_template: "%(title)s.%(ext)s".into(),
+            download_sections: None,
+            playlist_items: vec![1, 2],
+        };
+        let args = build_command_args("https://youtube.com/watch?v=all", &opts, true);
+
+        // Core flags
+        assert!(has_flag(&args, "--newline"));
+        assert!(has_flag(&args, "--continue"));
+        // Options
+        assert!(has_flag(&args, "--embed-metadata"));
+        assert!(has_flag(&args, "--embed-thumbnail"));
+        assert!(has_flag(&args, "--write-subs"));
+        assert!(has_flag(&args, "--embed-subs"));
+        assert_eq!(flag_value(&args, "--sub-langs"), Some("en"));
+        assert_eq!(flag_value(&args, "--limit-rate"), Some("5M"));
+        assert_eq!(flag_value(&args, "--proxy"), Some("socks5://localhost:1080"));
+        assert_eq!(flag_value(&args, "--playlist-items"), Some("1,2"));
+        // Format
+        assert_eq!(
+            flag_value(&args, "-f"),
+            Some("bv*[height<=1080]+ba/b")
+        );
+        assert_eq!(flag_value(&args, "--merge-output-format"), Some("mkv"));
+        // URL last
+        assert_eq!(args.last().map(|s| s.as_str()), Some("https://youtube.com/watch?v=all"));
     }
 }
