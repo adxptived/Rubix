@@ -696,8 +696,12 @@ fn audit_no_retry_button_in_queue_panel() {
 fn audit_no_bitness_check_for_binaries() {
     let src = std::fs::read_to_string("src/core/binaries.rs").unwrap();
     assert!(
-        !src.contains("arch") && !src.contains("PE"),
-        "no bitness / arch check; 32-bit yt-dlp + 64-bit ffmpeg fails silently"
+        src.contains("pub fn detect_bitness"),
+        "binaries.rs should expose detect_bitness"
+    );
+    assert!(
+        src.contains("pub enum BinaryBitness"),
+        "binaries.rs should expose BinaryBitness"
     );
 }
 
