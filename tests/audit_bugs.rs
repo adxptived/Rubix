@@ -119,18 +119,19 @@ fn audit_playlist_cannot_deselect_all() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// EDGE CASE: `fetch_thumbnail_first` (in core/metadata.rs) spawns
-// parallel HTTP tasks and returns on the first success, but the
-// remaining in-flight tasks are NOT cancelled.
+// EDGE CASE: `fetch_thumbnail_first` (in core/metadata.rs) used to
+// spawn parallel HTTP tasks and return on the first success, but the
+// remaining in-flight tasks were NOT cancelled.
+// FIXED in audit-fix Task 2.4: the winning path now calls
+// `handle.abort()` for every spawned task, so we stop streaming bytes
+// we are about to discard.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_thumbnail_first_leftover_tasks_run_to_completion() {
     let src = std::fs::read_to_string("src/core/metadata.rs").unwrap();
-    let has_select = src.contains("tokio::select!");
-    let has_abort = src.contains(".abort()");
     assert!(
-        has_select && !has_abort,
-        "fetch_thumbnail_first should abort the remaining spawned tasks on success"
+        src.contains(".abort()"),
+        "fetch_thumbnail_first should now abort the spawned tasks on success"
     );
 }
 

@@ -103,7 +103,8 @@ pub async fn fetch_thumbnail(url: &str) -> Result<Vec<u8>> {
 }
 
 /// Try all candidate URLs **in parallel** — returns bytes from whichever
-/// responds successfully first, aborting the rest.
+/// responds successfully first, **aborting the rest** so we don't waste
+/// bandwidth on URLs that have already lost the race.
 pub async fn fetch_thumbnail_first(urls: Vec<String>) -> Result<Vec<u8>> {
     use std::sync::Arc;
     use tokio::sync::{oneshot, Mutex};
@@ -112,16 +113,20 @@ pub async fn fetch_thumbnail_first(urls: Vec<String>) -> Result<Vec<u8>> {
         anyhow::bail!("no thumbnail candidates");
     }
 
+    // Single-winner channel wrapped in an `Arc<Mutex<Option<…>>>` so
+    // every spawned task can race for it; the first successful sender
+    // claims the channel and the rest become no-ops.
     let (found_tx, found_rx) = oneshot::channel::<Vec<u8>>();
-    let sender = Arc::new(Mutex::new(Some(found_tx)));
+    let sender_slot: Arc<Mutex<Option<oneshot::Sender<Vec<u8>>>>> =
+        Arc::new(Mutex::new(Some(found_tx)));
 
     let handles: Vec<_> = urls
         .into_iter()
         .map(|url| {
-            let tx = sender.clone();
+            let slot = sender_slot.clone();
             tokio::spawn(async move {
                 if let Ok(bytes) = fetch_thumbnail(&url).await {
-                    let mut guard = tx.lock().await;
+                    let mut guard = slot.lock().await;
                     if let Some(s) = guard.take() {
                         let _ = s.send(bytes);
                     }
@@ -130,14 +135,16 @@ pub async fn fetch_thumbnail_first(urls: Vec<String>) -> Result<Vec<u8>> {
         })
         .collect();
 
-    tokio::select! {
-        Ok(bytes) = found_rx => {
-            Ok(bytes)
-        }
-        _ = async { for h in handles { let _ = h.await; } } => {
-            Err(anyhow::anyhow!("all thumbnail candidates failed"))
-        }
+    let bytes = found_rx
+        .await
+        .context("all thumbnail candidates failed")?;
+
+    // Cancel the in-flight HTTP requests. Without this the other
+    // tasks keep streaming bytes we are about to discard.
+    for h in handles {
+        h.abort();
     }
+    Ok(bytes)
 }
 
 #[cfg(test)]
