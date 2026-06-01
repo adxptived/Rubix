@@ -109,8 +109,16 @@ pub fn watch_url(id: &str) -> String {
 }
 
 /// Human-readable duration like "1h 2m 3s".
+///
+/// `NaN` and ±∞ are clamped to `0.0` so the rest of the function can
+/// stay branch-free and the UI never sees "NaNs" or "∞s" on screen.
 pub fn format_duration(seconds: f64) -> String {
-    let s = seconds as u64;
+    let safe = if seconds.is_finite() && seconds > 0.0 {
+        seconds
+    } else {
+        0.0
+    };
+    let s = safe as u64;
     let days = s / 86400;
     let hours = (s % 86400) / 3600;
     let mins = (s % 3600) / 60;

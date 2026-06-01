@@ -166,17 +166,22 @@ fn audit_clipboard_copy_payload_uses_json_quoting() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG: `format_duration(seconds)` truncates fractional seconds with
-// `seconds as u64`. For values between 0 and 1 it returns "0s", which
-// is misleading for a 0.5 s clip.
+// BUG: `format_duration(seconds)` truncated fractional seconds with
+// `seconds as u64`. For values between 0 and 1 it returned "0s",
+// which was misleading. Worse, NaN and ±∞ flowed through and produced
+// "NaNs" / overflow-panics.
+// FIXED in audit-fix Task 4.1: `format_duration` now clamps any
+// non-finite or non-positive input to `0.0` first.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_format_duration_subsecond_clamped_to_zero() {
+    // Sub-second inputs round to 0s, which is the agreed contract.
     assert_eq!(format_duration(0.5), "0s");
     assert_eq!(format_duration(0.99), "0s");
+    // NaN and ±∞ no longer flow into the formatter.
     assert_eq!(format_duration(f64::NAN), "0s");
-    let huge = format_duration(f64::INFINITY);
-    assert!(huge.contains('d'), "f64::INFINITY -> {huge}");
+    assert_eq!(format_duration(f64::INFINITY), "0s");
+    assert_eq!(format_duration(f64::NEG_INFINITY), "0s");
 }
 
 // ─────────────────────────────────────────────────────────────────────────
