@@ -429,13 +429,36 @@ fn build_command(url: &str, options: &DownloadOptions) -> Option<Command> {
     let yt_dlp_path = binaries::yt_dlp()?;
     let ffmpeg = binaries::ffmpeg();
     let has_ffmpeg = ffmpeg.is_some();
-    let mut cmd = Command::new(yt_dlp_path);
 
-    if let Some(ffmpeg_path) = ffmpeg {
-        cmd.arg("--ffmpeg-location").arg(ffmpeg_path);
+    // Check for ffprobe (needed for merge)
+    if has_ffmpeg {
+        let ffprobe = ffmpeg.as_ref().unwrap().parent().unwrap().join("ffprobe.exe");
+        if !ffprobe.exists() {
+            tracing::warn!(
+                "ffprobe.exe not found at {} — video+audio merge may fail! \
+                 Please place ffprobe.exe next to ffmpeg.exe",
+                ffprobe.display()
+            );
+        }
     }
 
-    cmd.args(build_command_args(url, options, has_ffmpeg));
+    let mut cmd = Command::new(&yt_dlp_path);
+
+    if let Some(ffmpeg_path) = &ffmpeg {
+        let ffmpeg_dir = ffmpeg_path.parent().unwrap_or(ffmpeg_path);
+        cmd.arg("--ffmpeg-location").arg(ffmpeg_dir);
+        tracing::info!(ffmpeg_dir = %ffmpeg_dir.display(), "ffmpeg location set");
+    } else {
+        tracing::warn!("ffmpeg not found — downloads will use single-file format (lower quality, no merge)");
+    }
+
+    let args = build_command_args(url, options, has_ffmpeg);
+    tracing::info!(
+        yt_dlp = %yt_dlp_path.display(),
+        args = ?args,
+        "yt-dlp command"
+    );
+    cmd.args(&args);
 
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
