@@ -2,7 +2,9 @@
 #[allow(dead_code)]
 pub fn data_url_for_thumbnail(base64: &str) -> Option<String> {
     let trimmed = base64.trim();
-    if trimmed.is_empty() { return None; }
+    if trimmed.is_empty() {
+        return None;
+    }
     Some(format!("data:image/jpeg;base64,{trimmed}"))
 }
 #[allow(dead_code)]
@@ -13,9 +15,17 @@ pub fn is_remote_url(url: &str) -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn data_url_wraps_base64() { assert_eq!(data_url_for_thumbnail("AAA").unwrap(), "data:image/jpeg;base64,AAA"); }
+    fn data_url_wraps_base64() {
+        assert_eq!(
+            data_url_for_thumbnail("AAA").unwrap(),
+            "data:image/jpeg;base64,AAA"
+        );
+    }
     #[test]
-    fn data_url_rejects_empty() { assert!(data_url_for_thumbnail("").is_none()); assert!(data_url_for_thumbnail("   \n  ").is_none()); }
+    fn data_url_rejects_empty() {
+        assert!(data_url_for_thumbnail("").is_none());
+        assert!(data_url_for_thumbnail("   \n  ").is_none());
+    }
     #[test]
     fn remote_url_detection() {
         assert!(is_remote_url("https://example.com/"));

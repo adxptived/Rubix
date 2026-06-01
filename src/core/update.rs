@@ -122,16 +122,14 @@ pub async fn run_self_update(latest_version: &str) -> Result<()> {
         .context("empty checksum file")?
         .to_ascii_lowercase();
 
-    use sha2::{Sha256, Digest};
+    use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     let actual = format!("{:x}", hasher.finalize());
 
     anyhow::ensure!(
         actual == expected,
-        "checksum mismatch: expected {}, got {}",
-        expected,
-        actual
+        "checksum mismatch: expected {expected}, got {actual}"
     );
     tracing::info!("checksum verified for v{}", latest_version);
 
@@ -218,7 +216,7 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
         // back-off so transient "access denied" errors are absorbed.
         // After the rename (or after we give up) the `.new` file is
         // removed by the cleanup block below.
-        // 
+        //
         // SECURITY: All path variables are properly quoted to prevent
         // injection via special characters in file paths (&, |, ^, etc.)
         let script = format!(
@@ -270,7 +268,10 @@ mod tests {
     #[test]
     fn update_batch_has_retry_loop() {
         let src = std::fs::read_to_string(file!()).unwrap();
-        assert!(src.contains(":retry"), "update.bat should have a :retry label");
+        assert!(
+            src.contains(":retry"),
+            "update.bat should have a :retry label"
+        );
         assert!(
             src.contains("RETRIES"),
             "update.bat should count retries before giving up"

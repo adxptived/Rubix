@@ -95,9 +95,8 @@ pub fn detect_bitness(path: &std::path::Path) -> std::io::Result<BinaryBitness> 
     if f.read(&mut header)? < 64 {
         return Ok(BinaryBitness::Unknown);
     }
-    let pe_offset = u32::from_le_bytes([
-        header[0x3c], header[0x3d], header[0x3e], header[0x3f],
-    ]) as u64;
+    let pe_offset =
+        u32::from_le_bytes([header[0x3c], header[0x3d], header[0x3e], header[0x3f]]) as u64;
     f.seek(SeekFrom::Start(pe_offset))?;
     // PE signature is 4 bytes "PE\0\0", then COFF header (20 bytes),
     // then optional header. The machine type lives at offset 4 of the
@@ -122,8 +121,6 @@ pub fn detect_bitness(path: &std::path::Path) -> std::io::Result<BinaryBitness> 
 // BinaryHealth has been moved to queue.rs to avoid duplication.
 // The async binary_health() function below is unused and kept for reference only.
 #[allow(dead_code)]
-
-
 #[cfg(test)]
 mod tests_bitness {
     use super::*;

@@ -27,7 +27,7 @@ pub struct PlaylistEntry {
     pub uploader: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VideoMetadata {
     #[serde(rename = "_type")]
     pub type_name: Option<String>,
@@ -140,9 +140,7 @@ pub async fn fetch_thumbnail_first(urls: Vec<String>) -> Result<Vec<u8>> {
         })
         .collect();
 
-    let bytes = found_rx
-        .await
-        .context("all thumbnail candidates failed")?;
+    let bytes = found_rx.await.context("all thumbnail candidates failed")?;
 
     // Cancel the in-flight HTTP requests. Without this the other
     // tasks keep streaming bytes we are about to discard.

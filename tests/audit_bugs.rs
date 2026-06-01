@@ -40,7 +40,10 @@ fn audit_documentation_drift_egui_vs_dioxus() {
         "agents.md still references egui/eframe"
     );
     let cargo = std::fs::read_to_string("Cargo.toml").expect("Cargo.toml");
-    assert!(cargo.contains("dioxus"), "Cargo.toml should use Dioxus (it does)");
+    assert!(
+        cargo.contains("dioxus"),
+        "Cargo.toml should use Dioxus (it does)"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -238,11 +241,15 @@ struct TestProgress {
 #[test]
 fn audit_yt_dlp_warnings_suppressed() {
     let src = std::fs::read_to_string("src/core/download.rs").unwrap();
-    assert!(src.contains("--no-warnings"),
-        "download.rs suppresses yt-dlp warnings — flag this in the audit");
+    assert!(
+        src.contains("--no-warnings"),
+        "download.rs suppresses yt-dlp warnings — flag this in the audit"
+    );
     let meta = std::fs::read_to_string("src/core/metadata.rs").unwrap();
-    assert!(meta.contains("--no-warnings"),
-        "metadata.rs suppresses yt-dlp warnings — same issue");
+    assert!(
+        meta.contains("--no-warnings"),
+        "metadata.rs suppresses yt-dlp warnings — same issue"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -329,8 +336,14 @@ fn audit_default_output_dir_is_cwd() {
 #[test]
 fn audit_self_update_batch_lacks_retry() {
     let src = std::fs::read_to_string("src/core/update.rs").unwrap();
-    assert!(src.contains("del"), "update.bat should delete the running exe");
-    assert!(src.contains("ren"), "update.bat should rename the new exe over the old one");
+    assert!(
+        src.contains("del"),
+        "update.bat should delete the running exe"
+    );
+    assert!(
+        src.contains("ren"),
+        "update.bat should rename the new exe over the old one"
+    );
     assert!(
         src.contains(":retry"),
         "update.bat should now have a :retry label"
@@ -564,7 +577,10 @@ fn audit_format_bytes_gb_and_beyond() {
     let gb = format_bytes_local(1024_u64.pow(3));
     assert!(gb.contains("GB"), "1 GB -> {gb}");
     let tb = format_bytes_local(1024_u64.pow(4));
-    assert!(tb.contains("GB"), "1 TB should still display as GB (no TB unit exists): {tb}");
+    assert!(
+        tb.contains("GB"),
+        "1 TB should still display as GB (no TB unit exists): {tb}"
+    );
 }
 
 fn format_bytes_local(bytes: u64) -> String {
@@ -609,7 +625,7 @@ fn audit_binaries_module_is_windows_only() {
 fn audit_paste_watcher_respects_focus() {
     let src = std::fs::read_to_string("src/app.rs").unwrap();
     assert!(
-        src.contains("if *focused.read() && watcher.just_triggered()"),
+        src.contains("watcher.just_triggered(clipboard_text.as_deref())"),
         "paste watcher should only fire when the app is focused"
     );
 }
@@ -697,8 +713,10 @@ fn audit_embed_metadata_silently_ignored_for_some_formats() {
     let src = std::fs::read_to_string("src/core/download.rs").unwrap();
     assert!(src.contains("if options.embed_metadata {"));
     assert!(src.contains("\"--embed-metadata\""));
-    assert!(!src.contains("warn_embed_unsupported"),
-        "no UI warning for formats that ignore embed flags");
+    assert!(
+        !src.contains("warn_embed_unsupported"),
+        "no UI warning for formats that ignore embed flags"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────

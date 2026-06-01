@@ -100,6 +100,6 @@ fn e2e_ctrl_v_works_on_any_keyboard_layout() {
     assert!(!is_paste_shortcut(true, false, true, true, false)); // no Ctrl/Cmd
     assert!(!is_paste_shortcut(false, true, true, true, false)); // key released
     assert!(!is_paste_shortcut(true, true, false, false, false)); // not the V key
-    // AltGr is held -> reject the chord so AltGr+V produces √, not a paste.
+                                                                  // AltGr is held -> reject the chord so AltGr+V produces √, not a paste.
     assert!(!is_paste_shortcut(true, true, true, true, true));
 }

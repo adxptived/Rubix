@@ -13,7 +13,7 @@ const LEGACY_FILE_PATH: &str = r"Software\Classes\*\shell\YTDownloader";
 /// Build the command string the OS will launch for a context-menu click.
 fn build_command(exe: &str, shell_var: &str) -> String {
     let escaped = exe.replace('%', "%%");
-    format!("\"{}\" --from-context \"{}\"", escaped, shell_var)
+    format!("\"{escaped}\" --from-context \"{shell_var}\"")
 }
 
 /// Register the context-menu entry for one specific registry path.
@@ -25,10 +25,14 @@ fn register_path(hkcu: &winreg::RegKey, path: &str) -> Result<()> {
     let exe_path = env::current_exe()?;
     let exe_path_str = exe_path.to_string_lossy();
     key.set_value("Icon", &exe_path_str.as_ref())?;
-    let shell_var = if path == DIRECTORY_BG_PATH { "%V" } else { "%1" };
+    let shell_var = if path == DIRECTORY_BG_PATH {
+        "%V"
+    } else {
+        "%1"
+    };
     let command = build_command(&exe_path_str, shell_var);
 
-    let command_path = format!(r"{}\command", path);
+    let command_path = format!(r"{path}\command");
     let (cmd_key, _) = hkcu.create_subkey(&command_path)?;
     cmd_key.set_value("", &command)?;
     Ok(())
@@ -76,8 +80,7 @@ pub fn is_registered() -> bool {
     use winreg::RegKey;
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    hkcu.open_subkey(DIRECTORY_BG_PATH).is_ok()
-        || hkcu.open_subkey(FILE_PATH).is_ok()
+    hkcu.open_subkey(DIRECTORY_BG_PATH).is_ok() || hkcu.open_subkey(FILE_PATH).is_ok()
 }
 
 #[cfg(not(windows))]
@@ -110,10 +113,7 @@ mod tests {
     #[test]
     fn build_command_escapes_percent() {
         let cmd = build_command(r"C:\100%\app.exe", "%V");
-        assert_eq!(
-            cmd,
-            r#""C:\100%%\app.exe" --from-context "%V""#
-        );
+        assert_eq!(cmd, r#""C:\100%%\app.exe" --from-context "%V""#);
         assert!(cmd.contains("%%"), "% must be escaped as %%");
     }
 

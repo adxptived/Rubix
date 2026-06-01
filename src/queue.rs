@@ -1,17 +1,20 @@
 use crate::core::download::{JobCancellation, ProgressUpdate};
 use crate::core::metadata::VideoMetadata;
 use crate::ui::options::DownloadOptions;
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
 const DIAGNOSTIC_TAIL_LINES: usize = 20;
+const MAX_HISTORY_ENTRIES: usize = 100;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JobStatus {
     Queued,
     Fetching,
     Ready,
     Downloading,
+    Paused,
     Done,
     Failed,
     Cancelled,
@@ -140,7 +143,10 @@ impl DownloadJob {
     ///
     /// No-op for jobs that are already in flight or completed.
     pub fn reset_for_retry(&mut self) {
-        if !matches!(self.status, JobStatus::Failed | JobStatus::Cancelled) {
+        if !matches!(
+            self.status,
+            JobStatus::Failed | JobStatus::Cancelled | JobStatus::Paused
+        ) {
             return;
         }
         self.status = JobStatus::Queued;
@@ -165,7 +171,7 @@ impl DownloadJob {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct BinaryHealth {
     pub yt_dlp: ToolHealth,
     pub ffmpeg: ToolHealth,
@@ -179,15 +185,6 @@ pub struct ToolHealth {
     pub note: String,
     #[allow(dead_code)]
     pub bitness: crate::core::binaries::BinaryBitness,
-}
-
-impl Default for BinaryHealth {
-    fn default() -> Self {
-        Self {
-            yt_dlp: ToolHealth::default(),
-            ffmpeg: ToolHealth::default(),
-        }
-    }
 }
 
 impl Default for ToolHealth {
@@ -219,11 +216,13 @@ impl BinaryHealth {
             which_on_path("ffmpeg")
         };
 
-        let yt_bitness = yt_path_opt.as_ref()
+        let yt_bitness = yt_path_opt
+            .as_ref()
             .and_then(|p| crate::core::binaries::detect_bitness(p).ok())
             .unwrap_or(crate::core::binaries::BinaryBitness::Unknown);
 
-        let ff_bitness = ff_path_opt.as_ref()
+        let ff_bitness = ff_path_opt
+            .as_ref()
             .and_then(|p| crate::core::binaries::detect_bitness(p).ok())
             .unwrap_or(crate::core::binaries::BinaryBitness::Unknown);
 
@@ -269,10 +268,107 @@ fn which_on_path(program: &str) -> Option<PathBuf> {
 pub fn next_queued_job(jobs: &[DownloadJob], auto_continue: bool) -> Option<u64> {
     jobs.iter()
         .find(|job| {
-            job.status == JobStatus::Queued
-                || (auto_continue && job.status == JobStatus::Ready)
+            job.status == JobStatus::Queued || (auto_continue && job.status == JobStatus::Ready)
         })
         .map(|job| job.id)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub id: u64,
+    pub url: String,
+    pub status: JobStatus,
+    pub title: Option<String>,
+    pub output_path: Option<String>,
+    pub error: Option<String>,
+}
+
+impl From<&DownloadJob> for HistoryEntry {
+    fn from(job: &DownloadJob) -> Self {
+        Self {
+            id: job.id,
+            url: job.url.clone(),
+            status: job.status,
+            title: job.metadata.as_ref().map(|m| m.title.clone()),
+            output_path: job.output_path.clone(),
+            error: job.error.clone(),
+        }
+    }
+}
+
+pub fn history_path() -> PathBuf {
+    let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(appdata).join("Rubix").join("history.json")
+}
+
+pub fn load_history() -> Vec<HistoryEntry> {
+    let path = history_path();
+    if !path.exists() {
+        return Vec::new();
+    }
+    match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str(&content).unwrap_or_else(|_| Vec::new()),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub fn save_history(jobs: &[DownloadJob]) {
+    let entries: Vec<HistoryEntry> = jobs
+        .iter()
+        .filter(|job| {
+            matches!(
+                job.status,
+                JobStatus::Done | JobStatus::Failed | JobStatus::Cancelled
+            )
+        })
+        .map(HistoryEntry::from)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .take(MAX_HISTORY_ENTRIES)
+        .rev()
+        .collect();
+
+    let path = history_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    if let Ok(json) = serde_json::to_string_pretty(&entries) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+impl HistoryEntry {
+    pub fn to_job(&self) -> DownloadJob {
+        DownloadJob {
+            id: self.id,
+            url: self.url.clone(),
+            status: self.status,
+            metadata: self
+                .title
+                .as_ref()
+                .map(|t| crate::core::metadata::VideoMetadata {
+                    title: t.clone(),
+                    ..Default::default()
+                }),
+            output_path: self.output_path.clone(),
+            error: self.error.clone(),
+            thumbnail_base64: None,
+            thumbnail_bytes: None,
+            selected_playlist_items: Vec::new(),
+            selection_acknowledged: false,
+            options: DownloadOptions::default(),
+            progress: ProgressUpdate::default(),
+            diagnostics: VecDeque::new(),
+            actual_height: None,
+            format_id: None,
+            cancel: JobCancellation::new(),
+            task_handle: None,
+            retry_count: 0,
+            max_retries: 2,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -346,7 +442,7 @@ mod tests {
         assert_eq!(lines.len(), 20);
         assert_eq!(lines.first().map(String::as_str), Some("line 5"));
         assert_eq!(lines.last().map(String::as_str), Some("line 24"));
-        
+
         // Test diagnostics text formatting
         let text = job.diagnostics_text();
         assert!(text.starts_with("line 5\n"));
@@ -361,7 +457,7 @@ mod tests {
             DownloadOptions::default(),
         );
         job.metadata = Some(playlist_meta(5));
-        
+
         // Initially empty means all selected
         assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3, 4, 5]);
 

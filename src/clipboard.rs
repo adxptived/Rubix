@@ -13,3 +13,10 @@ pub fn read_clipboard() -> Option<String> {
         Some(trimmed.to_string())
     }
 }
+
+/// Write text to the clipboard. Returns \`Ok(())\` on success or an error if
+/// the clipboard is unavailable.
+pub fn write_clipboard(text: &str) -> Result<(), arboard::Error> {
+    let mut clipboard = arboard::Clipboard::new()?;
+    clipboard.set_text(text)
+}

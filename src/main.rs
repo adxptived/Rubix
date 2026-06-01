@@ -43,14 +43,16 @@ fn main() {
     #[cfg(debug_assertions)]
     {
         use tracing_subscriber::fmt::writer::MakeWriterExt;
-        let (non_blocking_stderr, _stderr_guard) = tracing_appender::non_blocking(std::io::stderr());
+        let (non_blocking_stderr, _stderr_guard) =
+            tracing_appender::non_blocking(std::io::stderr());
         let combined = non_blocking_file.and(non_blocking_stderr);
         tracing_subscriber::fmt()
             .with_writer(combined)
             .with_ansi(true)
             .with_env_filter(
-                tracing_subscriber::EnvFilter::try_from_default_env()
-                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,dioxus_signals=warn")),
+                tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                    tracing_subscriber::EnvFilter::new("info,dioxus_signals=warn")
+                }),
             )
             .init();
     }

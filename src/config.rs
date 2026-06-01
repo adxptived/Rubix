@@ -133,7 +133,9 @@ impl AppConfig {
     /// Apply a preset to the given `DownloadOptions`. Updates mode,
     /// format, quality, and codec fields.
     pub fn apply_preset(&self, idx: usize, opts: &mut crate::ui::options::DownloadOptions) {
-        let Some(preset) = self.format_presets.get(idx) else { return };
+        let Some(preset) = self.format_presets.get(idx) else {
+            return;
+        };
         opts.mode = preset.mode.clone();
         opts.format = preset.format.clone();
         opts.video_quality = preset.video_quality.clone();

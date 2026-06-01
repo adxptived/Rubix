@@ -22,9 +22,8 @@ pub fn validate_download_sections(s: &str) -> Option<Vec<String>> {
     for part in &parts {
         let body = part.strip_prefix('*').unwrap_or(part);
         // Expected shape: <start>-<end>. Each side is `SS` or `HH:MM:SS`.
-        let mut iter = body.splitn(2, '-');
-        let start = iter.next()?;
-        let end = iter.next()?;
+        let (start, end) = body.split_once('-')?;
+
         if start.is_empty() || end.is_empty() {
             return None;
         }
@@ -136,7 +135,7 @@ pub fn extract_youtube_id(url: &str) -> Option<String> {
 
 /// Build a canonical watch URL from a video id.
 pub fn watch_url(id: &str) -> String {
-    format!("https://www.youtube.com/watch?v={}", id)
+    format!("https://www.youtube.com/watch?v={id}")
 }
 
 /// Build the current canonical YouTube URL for "open in browser".
@@ -173,16 +172,16 @@ pub fn format_duration(seconds: f64) -> String {
 
     let mut parts = Vec::new();
     if days > 0 {
-        parts.push(format!("{}d", days));
+        parts.push(format!("{days}d"));
     }
     if hours > 0 {
-        parts.push(format!("{}h", hours));
+        parts.push(format!("{hours}h"));
     }
     if mins > 0 {
-        parts.push(format!("{}m", mins));
+        parts.push(format!("{mins}m"));
     }
     if secs > 0 || parts.is_empty() {
-        parts.push(format!("{}s", secs));
+        parts.push(format!("{secs}s"));
     }
 
     parts.join(" ")
@@ -201,7 +200,7 @@ pub fn capitalize(s: &str) -> String {
 pub fn pretty_video(v: &str) -> String {
     match v {
         "best" => "Best".to_string(),
-        other => format!("{}p", other),
+        other => format!("{other}p"),
     }
 }
 
@@ -245,13 +244,13 @@ pub fn thumbnail_save_path(dir: &str, title: &str, exists: impl Fn(&str) -> bool
     } else {
         "/"
     };
-    let base = format!("{}{}{}", dir, sep, stem);
-    let first = format!("{}.jpg", base);
+    let base = format!("{dir}{sep}{stem}");
+    let first = format!("{base}.jpg");
     if !exists(&first) {
         return first;
     }
     for n in 1..10_000 {
-        let candidate = format!("{} ({}).jpg", base, n);
+        let candidate = format!("{base} ({n}).jpg");
         if !exists(&candidate) {
             return candidate;
         }
@@ -265,7 +264,7 @@ pub fn thumbnail_save_path(dir: &str, title: &str, exists: impl Fn(&str) -> bool
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("{}_{}-{:x}-{:x}.jpg", base, ts, pid, n)
+    format!("{base}_{ts}-{pid:x}-{n:x}.jpg")
 }
 
 /// Decide whether a key event is the "paste" shortcut (Ctrl/Cmd + V).
@@ -333,8 +332,14 @@ mod tests {
     #[test]
     fn validates_download_sections() {
         // Empty / whitespace -> empty result.
-        assert_eq!(validate_download_sections("").unwrap(), Vec::<String>::new());
-        assert_eq!(validate_download_sections("   ").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            validate_download_sections("").unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            validate_download_sections("   ").unwrap(),
+            Vec::<String>::new()
+        );
         // Single range, seconds form.
         assert_eq!(
             validate_download_sections("30-60").unwrap(),
@@ -389,7 +394,7 @@ mod tests {
     #[test]
     fn parse_batch_input_respects_limit() {
         let text = (0..60)
-            .map(|i| format!("https://youtu.be/{:011}", i))
+            .map(|i| format!("https://youtu.be/{i:011}"))
             .collect::<Vec<_>>()
             .join("\n");
         let urls = parse_batch_input(&text, Some(25));

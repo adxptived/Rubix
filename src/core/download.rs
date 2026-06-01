@@ -11,14 +11,15 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-/// Per-job cancel token.
+/// Per-job cancel/pause token.
 ///
-/// A small RAII wrapper around `Arc<AtomicBool>` so callers can give
-/// each job its own cancellation handle and check / set it without
+/// A small RAII wrapper around `Arc<AtomicBool>` pair so callers can give
+/// each job its own cancellation/pause handle and check / set them without
 /// leaking references to a global flag.
 #[derive(Clone, Default, Debug)]
 pub struct JobCancellation {
     flag: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
 }
 
 impl JobCancellation {
@@ -34,8 +35,21 @@ impl JobCancellation {
         self.flag.load(Ordering::Relaxed)
     }
 
+    pub fn pause(&self) {
+        self.pause.store(true, Ordering::Relaxed);
+    }
+
+    pub fn resume(&self) {
+        self.pause.store(false, Ordering::Relaxed);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.pause.load(Ordering::Relaxed)
+    }
+
     pub fn reset(&self) {
         self.flag.store(false, Ordering::Relaxed);
+        self.pause.store(false, Ordering::Relaxed);
     }
 }
 
@@ -154,7 +168,10 @@ fn output_template(options: &DownloadOptions) -> String {
             template = %template,
             "rejecting filename_template with path traversal"
         );
-        return format!("{}/sanitized.%(ext)s", sanitize_output_dir(&options.output_dir));
+        return format!(
+            "{}/sanitized.%(ext)s",
+            sanitize_output_dir(&options.output_dir)
+        );
     }
 
     let dir = sanitize_output_dir(&options.output_dir);
@@ -274,10 +291,7 @@ pub fn playlist_items_arg(items: &[usize]) -> Option<String> {
 /// Embedding a thumbnail requires ffmpeg *and* a non-audio-only output —
 /// otherwise yt-dlp will fail with an opaque exit code.
 #[allow(dead_code)]
-pub fn should_embed_thumbnail(
-    options: &DownloadOptions,
-    ffmpeg: Option<&std::path::Path>,
-) -> bool {
+pub fn should_embed_thumbnail(options: &DownloadOptions, ffmpeg: Option<&std::path::Path>) -> bool {
     if !options.embed_thumbnail {
         return false;
     }
@@ -326,8 +340,8 @@ pub(crate) fn build_command_args(
     }
 
     // Embed thumbnail — requires ffmpeg in audio-only mode.
-    let embed_thumb = options.embed_thumbnail
-        && !(options.mode == DownloadMode::AudioOnly && !has_ffmpeg);
+    let embed_thumb =
+        (has_ffmpeg || options.mode != DownloadMode::AudioOnly) && options.embed_thumbnail;
     if embed_thumb {
         args.push("--embed-thumbnail".into());
     }
@@ -460,11 +474,7 @@ pub(crate) fn format_selection_args(options: &DownloadOptions) -> Vec<String> {
             ]);
         }
         DownloadMode::AudioOnly => {
-            args.extend([
-                "-x".into(),
-                "--audio-format".into(),
-                options.format.clone(),
-            ]);
+            args.extend(["-x".into(), "--audio-format".into(), options.format.clone()]);
             if options.audio_quality != "best" {
                 args.extend(["--audio-quality".into(), options.audio_quality.clone()]);
             }
@@ -478,7 +488,6 @@ pub(crate) fn format_selection_args(options: &DownloadOptions) -> Vec<String> {
     }
     args
 }
-
 
 /// Parse one line of yt-dlp output into a progress update, if it is one.
 fn parse_progress_line(raw_line: &str) -> Option<ProgressUpdate> {
@@ -576,6 +585,14 @@ pub async fn start_download(
             anyhow::bail!("Download cancelled.");
         }
 
+        if cancel.is_paused() {
+            kill_child(&mut child).await;
+            if let Some(task) = &stderr_task {
+                task.abort();
+            }
+            anyhow::bail!("Download paused.");
+        }
+
         // Time-boxed read so the cancel flag is checked even during silence.
         let line = match tokio::time::timeout(POLL_INTERVAL, reader.next_line()).await {
             Ok(Ok(Some(line))) => line,
@@ -594,6 +611,14 @@ pub async fn start_download(
             task.abort();
         }
         anyhow::bail!("Download cancelled.");
+    }
+
+    if cancel.is_paused() {
+        kill_child(&mut child).await;
+        if let Some(task) = &stderr_task {
+            task.abort();
+        }
+        anyhow::bail!("Download paused.");
     }
 
     let status = child.wait().await?;
@@ -807,7 +832,10 @@ mod tests {
     #[test]
     fn strip_format_specifiers_removes_ytdlp_tokens() {
         assert_eq!(strip_format_specifiers("%(title)s.%(ext)s"), ".");
-        assert_eq!(strip_format_specifiers("hello_%(id)s_world"), "hello__world");
+        assert_eq!(
+            strip_format_specifiers("hello_%(id)s_world"),
+            "hello__world"
+        );
         assert_eq!(strip_format_specifiers("plain"), "plain");
     }
 
@@ -819,8 +847,14 @@ mod tests {
             ..Default::default()
         };
         let result = output_template(&o);
-        assert!(!result.contains("../../"), "traversal must be stripped: {result}");
-        assert!(result.starts_with("C:/out/"), "output_dir preserved: {result}");
+        assert!(
+            !result.contains("../../"),
+            "traversal must be stripped: {result}"
+        );
+        assert!(
+            result.starts_with("C:/out/"),
+            "output_dir preserved: {result}"
+        );
     }
 
     #[test]
@@ -831,7 +865,10 @@ mod tests {
             ..Default::default()
         };
         let result = output_template(&o);
-        assert!(!result.contains("../../"), "traversal must be stripped: {result}");
+        assert!(
+            !result.contains("../../"),
+            "traversal must be stripped: {result}"
+        );
     }
 
     #[test]
@@ -1108,7 +1145,10 @@ mod tests {
 
         assert!(has_flag(&args, "--newline"));
         assert!(has_flag(&args, "--progress-template"));
-        assert_eq!(flag_value(&args, "--progress-template"), Some("%(progress)j"));
+        assert_eq!(
+            flag_value(&args, "--progress-template"),
+            Some("%(progress)j")
+        );
         assert!(has_flag(&args, "--no-abort-on-error"));
         assert!(has_flag(&args, "--continue"));
         assert!(has_flag(&args, "--no-warnings"));
@@ -1173,16 +1213,14 @@ mod tests {
         };
 
         // Without ffmpeg: must NOT include --embed-thumbnail.
-        let args_no_ffmpeg =
-            build_command_args("https://youtube.com/watch?v=abc", &opts, false);
+        let args_no_ffmpeg = build_command_args("https://youtube.com/watch?v=abc", &opts, false);
         assert!(
             !has_flag(&args_no_ffmpeg, "--embed-thumbnail"),
             "audio-only without ffmpeg must not embed thumbnail"
         );
 
         // With ffmpeg: must include --embed-thumbnail.
-        let args_with_ffmpeg =
-            build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args_with_ffmpeg = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
         assert!(
             has_flag(&args_with_ffmpeg, "--embed-thumbnail"),
             "audio-only with ffmpeg should embed thumbnail"
@@ -1366,15 +1404,18 @@ mod tests {
         assert!(has_flag(&args, "--embed-subs"));
         assert_eq!(flag_value(&args, "--sub-langs"), Some("en"));
         assert_eq!(flag_value(&args, "--limit-rate"), Some("5M"));
-        assert_eq!(flag_value(&args, "--proxy"), Some("socks5://localhost:1080"));
+        assert_eq!(
+            flag_value(&args, "--proxy"),
+            Some("socks5://localhost:1080")
+        );
         assert_eq!(flag_value(&args, "--playlist-items"), Some("1,2"));
         // Format
-        assert_eq!(
-            flag_value(&args, "-f"),
-            Some("bv*[height<=1080]+ba/b")
-        );
+        assert_eq!(flag_value(&args, "-f"), Some("bv*[height<=1080]+ba/b"));
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mkv"));
         // URL last
-        assert_eq!(args.last().map(|s| s.as_str()), Some("https://youtube.com/watch?v=all"));
+        assert_eq!(
+            args.last().map(|s| s.as_str()),
+            Some("https://youtube.com/watch?v=all")
+        );
     }
 }

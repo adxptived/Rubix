@@ -8,56 +8,92 @@
 
 #[cfg(windows)]
 mod imp {
-    // Virtual-key codes (stable for letter-key positions across layouts).
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
     const VK_CONTROL: i32 = 0x11;
-    const VK_RMENU: i32 = 0xA5; // right Alt (AltGr)
+    const VK_RMENU: i32 = 0xA5;
     const VK_V: i32 = 0x56;
 
     extern "system" {
         fn GetAsyncKeyState(v_key: i32) -> i16;
+        fn GetForegroundWindow() -> isize;
+        fn GetCurrentProcessId() -> u32;
+        fn GetWindowThreadProcessId(hwnd: isize, process_id: *mut u32) -> u32;
     }
 
-    /// Edge-triggered Ctrl+V detector. Remembers whether the *combo* (Ctrl
-    /// held while V goes down) was already satisfied so we fire exactly once
-    /// per press, not on every polled frame the keys stay held.
     #[derive(Default)]
     pub struct PasteWatcher {
         combo_was_down: bool,
+        last_clipboard_hash: u64,
+    }
+
+    fn hash_string(s: &str) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        s.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn is_app_focused() -> bool {
+        unsafe {
+            let foreground_hwnd = GetForegroundWindow();
+            if foreground_hwnd == 0 {
+                return false;
+            }
+            let mut foreground_pid: u32 = 0;
+            GetWindowThreadProcessId(foreground_hwnd, &mut foreground_pid);
+            let current_pid = GetCurrentProcessId();
+            foreground_pid == current_pid
+        }
     }
 
     impl PasteWatcher {
-        /// Returns `true` exactly once when Ctrl+V transitions to "pressed".
-        ///
-        /// This is layout-independent: `GetAsyncKeyState` reports the physical
-        /// key position, so it fires regardless of whether the active layout
-        /// maps that key to `v`, the Cyrillic `м`, or anything else.
-        pub fn just_triggered(&mut self) -> bool {
-            // SAFETY: GetAsyncKeyState is a simple, thread-safe Win32 query.
+        pub fn just_triggered(&mut self, clipboard_content: Option<&str>) -> bool {
+            if !is_app_focused() {
+                let combo_down = unsafe {
+                    let ctrl = (GetAsyncKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
+                    let v = (GetAsyncKeyState(VK_V) as u16 & 0x8000) != 0;
+                    let altgr = (GetAsyncKeyState(VK_RMENU) as u16 & 0x8000) != 0;
+                    ctrl && v && !altgr
+                };
+                self.combo_was_down = combo_down;
+                return false;
+            }
+
             let combo_down = unsafe {
                 let ctrl = (GetAsyncKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
                 let v = (GetAsyncKeyState(VK_V) as u16 & 0x8000) != 0;
-                // On layouts where AltGr sends Ctrl+Alt (e.g. German, Czech),
-                // pressing AltGr+V would trigger a false paste. Reject when
-                // the right Alt key (AltGr) is held.
                 let altgr = (GetAsyncKeyState(VK_RMENU) as u16 & 0x8000) != 0;
                 ctrl && v && !altgr
             };
 
             let triggered = combo_down && !self.combo_was_down;
             self.combo_was_down = combo_down;
-            triggered
+
+            if !triggered {
+                return false;
+            }
+
+            if let Some(content) = clipboard_content {
+                let content_hash = hash_string(content);
+                if content_hash == self.last_clipboard_hash {
+                    return false;
+                }
+                self.last_clipboard_hash = content_hash;
+            }
+
+            true
         }
     }
 }
 
 #[cfg(not(windows))]
 mod imp {
-    /// No-op on non-Windows: egui's own Ctrl+V handling is used instead.
     #[derive(Default)]
     pub struct PasteWatcher;
 
     impl PasteWatcher {
-        pub fn just_triggered(&mut self) -> bool {
+        pub fn just_triggered(&mut self, _clipboard_content: Option<&str>) -> bool {
             false
         }
     }

@@ -105,9 +105,18 @@ mod tests {
         assert_eq!(next_format_for_mode("mp4", DownloadMode::AudioOnly), "mp3");
         assert_eq!(next_format_for_mode("webm", DownloadMode::AudioOnly), "mp3");
         // Video modes: existing video format is kept, audio format becomes mp4.
-        assert_eq!(next_format_for_mode("mp4", DownloadMode::VideoAndAudio), "mp4");
-        assert_eq!(next_format_for_mode("mkv", DownloadMode::VideoAndAudio), "mkv");
-        assert_eq!(next_format_for_mode("mp3", DownloadMode::VideoAndAudio), "mp4");
+        assert_eq!(
+            next_format_for_mode("mp4", DownloadMode::VideoAndAudio),
+            "mp4"
+        );
+        assert_eq!(
+            next_format_for_mode("mkv", DownloadMode::VideoAndAudio),
+            "mkv"
+        );
+        assert_eq!(
+            next_format_for_mode("mp3", DownloadMode::VideoAndAudio),
+            "mp4"
+        );
         assert_eq!(next_format_for_mode("mp3", DownloadMode::VideoOnly), "mp4");
     }
 }

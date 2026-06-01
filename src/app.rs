@@ -1,7 +1,7 @@
-use crate::clipboard::read_clipboard;
+use crate::clipboard::{read_clipboard, write_clipboard};
 use crate::core::download::{start_download, JobCancellation, ProgressUpdate};
 use crate::core::metadata::{fetch_metadata, VideoMetadata};
-use crate::queue::{BinaryHealth, DownloadJob, JobStatus};
+use crate::queue::{load_history, save_history, BinaryHealth, DownloadJob, JobStatus};
 use crate::ui::options::{DownloadMode, DownloadOptions};
 use crate::util;
 use base64::Engine;
@@ -38,6 +38,8 @@ pub enum AppMessage {
     DownloadProgress(u64, ProgressUpdate),
     DownloadComplete(u64),
     DownloadError(u64, String),
+    PauseJob(u64),
+    ResumeJob(u64),
     RetryJob(u64),
     AppUpdateChecked(Result<Option<String>, String>),
     YtDlpUpdated(Result<(), String>),
@@ -59,8 +61,14 @@ pub enum UpdateState {
 fn spawn_thumbnail_fetch_candidates(tx: mpsc::Sender<AppMessage>, job_id: u64, urls: Vec<String>) {
     tokio::spawn(async move {
         match crate::core::metadata::fetch_thumbnail_first(urls).await {
-            Ok(bytes) => { let _ = tx.send(AppMessage::ThumbnailFetched(job_id, bytes)).await; }
-            Err(e)    => { let _ = tx.send(AppMessage::ThumbnailError(job_id, e.to_string())).await; }
+            Ok(bytes) => {
+                let _ = tx.send(AppMessage::ThumbnailFetched(job_id, bytes)).await;
+            }
+            Err(e) => {
+                let _ = tx
+                    .send(AppMessage::ThumbnailError(job_id, e.to_string()))
+                    .await;
+            }
         }
     });
 }
@@ -70,7 +78,12 @@ async fn fetch_playlist_thumbnail(tx: mpsc::Sender<AppMessage>, job_id: u64, met
     if let Some(direct) = meta.thumbnail.clone() {
         urls.push(direct);
     }
-    if let Some(first_id) = meta.entries.as_ref().and_then(|e| e.first()).map(|e| e.id.clone()) {
+    if let Some(first_id) = meta
+        .entries
+        .as_ref()
+        .and_then(|e| e.first())
+        .map(|e| e.id.clone())
+    {
         let fake_url = format!("https://www.youtube.com/watch?v={first_id}");
         for c in thumbnail_candidates(&fake_url, None) {
             if !urls.contains(&c) {
@@ -120,7 +133,9 @@ fn trigger_fetch(
     show_playlist: &mut Signal<bool>,
 ) {
     if util::parse_video_url(&url_val).is_none() {
-        status.set(AppStatus::Error("Please enter a valid YouTube video link.".to_string()));
+        status.set(AppStatus::Error(
+            "Please enter a valid YouTube video link.".to_string(),
+        ));
         return;
     }
 
@@ -143,10 +158,14 @@ fn trigger_fetch(
     tokio::spawn(async move {
         match fetch_metadata(&url).await {
             Ok(meta) => {
-                let _ = tx_clone.send(AppMessage::MetadataFetched(job_id, meta)).await;
+                let _ = tx_clone
+                    .send(AppMessage::MetadataFetched(job_id, meta))
+                    .await;
             }
             Err(e) => {
-                let _ = tx_clone.send(AppMessage::FetchError(job_id, e.to_string())).await;
+                let _ = tx_clone
+                    .send(AppMessage::FetchError(job_id, e.to_string()))
+                    .await;
             }
         }
     });
@@ -164,8 +183,9 @@ fn save_thumbnail(
         .as_ref()
         .map(|m| m.title.clone())
         .unwrap_or_else(|| "thumbnail".to_string());
-    let path =
-        util::thumbnail_save_path(&options.output_dir, &title, |p| std::path::Path::new(p).exists());
+    let path = util::thumbnail_save_path(&options.output_dir, &title, |p| {
+        std::path::Path::new(p).exists()
+    });
     match std::fs::write(&path, bytes) {
         Ok(()) => {
             thumb_save_error.set(None);
@@ -194,17 +214,19 @@ fn start_download_task(
         ..Default::default()
     });
     cancel.reset();
-    
+
     let tx_clone = tx.clone();
     let cancel_for_dl = cancel.clone();
-    
+
     tokio::spawn(async move {
         let (progress_tx, mut progress_rx) = mpsc::channel(32);
 
         let tx_inner = tx_clone.clone();
         tokio::spawn(async move {
             while let Some(prog) = progress_rx.recv().await {
-                let _ = tx_inner.send(AppMessage::DownloadProgress(job_id, prog)).await;
+                let _ = tx_inner
+                    .send(AppMessage::DownloadProgress(job_id, prog))
+                    .await;
             }
         });
 
@@ -213,7 +235,9 @@ fn start_download_task(
                 let _ = tx_clone.send(AppMessage::DownloadComplete(job_id)).await;
             }
             Err(e) => {
-                let _ = tx_clone.send(AppMessage::DownloadError(job_id, e.to_string())).await;
+                let _ = tx_clone
+                    .send(AppMessage::DownloadError(job_id, e.to_string()))
+                    .await;
             }
         }
     });
@@ -226,11 +250,14 @@ fn begin_job_download(
     mut status: Signal<AppStatus>,
     mut download: Signal<DownloadState>,
 ) {
-    let Some((job_url, job_options, job_cancel)) = jobs
-        .read()
-        .iter()
-        .find(|job| job.id == job_id)
-        .map(|job| (job.url.clone(), job.options_for_download(), job.cancel.clone()))
+    let Some((job_url, job_options, job_cancel)) =
+        jobs.read().iter().find(|job| job.id == job_id).map(|job| {
+            (
+                job.url.clone(),
+                job.options_for_download(),
+                job.cancel.clone(),
+            )
+        })
     else {
         return;
     };
@@ -280,7 +307,12 @@ fn start_next_if_available(
                 if let Some(job) = w.iter_mut().find(|j| j.id == id) {
                     job.status = JobStatus::Downloading;
                     job.error = None;
-                    Some((id, job.url.clone(), job.options_for_download(), job.cancel.clone()))
+                    Some((
+                        id,
+                        job.url.clone(),
+                        job.options_for_download(),
+                        job.cancel.clone(),
+                    ))
                 } else {
                     None
                 }
@@ -333,12 +365,18 @@ fn start_app_update_check(tx: mpsc::Sender<AppMessage>, mut app_update: Signal<U
     });
 }
 
-fn start_app_install(tx: mpsc::Sender<AppMessage>, mut app_update: Signal<UpdateState>, version: String) {
+fn start_app_install(
+    tx: mpsc::Sender<AppMessage>,
+    mut app_update: Signal<UpdateState>,
+    version: String,
+) {
     app_update.set(UpdateState::Working);
     let tx_clone = tx.clone();
     tokio::spawn(async move {
         if let Err(e) = crate::core::update::run_self_update(&version).await {
-            let _ = tx_clone.send(AppMessage::AppUpdateChecked(Err(e.to_string()))).await;
+            let _ = tx_clone
+                .send(AppMessage::AppUpdateChecked(Err(e.to_string())))
+                .await;
         }
     });
 }
@@ -409,8 +447,15 @@ fn retry_metadata_for_active(
     mut jobs: Signal<Vec<DownloadJob>>,
     active_job_id: Signal<Option<u64>>,
 ) {
-    let Some(id) = *active_job_id.read() else { return };
-    let Some(url_val) = jobs.read().iter().find(|job| job.id == id).map(|job| job.url.clone()) else {
+    let Some(id) = *active_job_id.read() else {
+        return;
+    };
+    let Some(url_val) = jobs
+        .read()
+        .iter()
+        .find(|job| job.id == id)
+        .map(|job| job.url.clone())
+    else {
         return;
     };
     if let Some(job) = jobs.write().iter_mut().find(|job| job.id == id) {
@@ -435,7 +480,9 @@ fn retry_thumbnail_for_active(
     jobs: Signal<Vec<DownloadJob>>,
     active_job_id: Signal<Option<u64>>,
 ) {
-    let Some(id) = *active_job_id.read() else { return };
+    let Some(id) = *active_job_id.read() else {
+        return;
+    };
     let Some(job) = jobs.read().iter().find(|job| job.id == id).cloned() else {
         return;
     };
@@ -470,7 +517,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut focused = use_signal(|| true);
     let mut jobs = use_signal(Vec::<DownloadJob>::new);
     let mut active_job_id = use_signal(|| None::<u64>);
-    let next_job_id = use_signal(|| 1_u64);
+    let mut next_job_id = use_signal(|| 1_u64);
     let mut show_more_actions = use_signal(|| false);
     let mut show_advanced_settings = use_signal(|| false);
     let mut preset_name = use_signal(String::new);
@@ -515,6 +562,15 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     options,
                 );
             }
+            // Load download history
+            let history = load_history();
+            if !history.is_empty() {
+                let loaded_jobs: Vec<DownloadJob> = history.iter().map(|h| h.to_job()).collect();
+                let max_id = loaded_jobs.iter().map(|j| j.id).max().unwrap_or(0);
+                next_job_id.set(max_id + 1);
+                jobs.set(loaded_jobs);
+            }
+
             refresh_binary_health(tx_for_effect.clone());
 
             // Check context menu registration asynchronously
@@ -524,7 +580,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 spawn(async move {
                     let is_reg = tokio::task::spawn_blocking(|| {
                         crate::windows::context_menu::is_registered()
-                    }).await.unwrap_or(false);
+                    })
+                    .await
+                    .unwrap_or(false);
                     reg_signal.set(is_reg);
                 });
             }
@@ -555,7 +613,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     // Debounced config save: persist output_dir after 500ms of inactivity.
     // Uses a generation counter so only the latest spawned task actually writes.
     {
-        let mut saved_ref = last_saved_output_dir.clone();
+        let mut saved_ref = last_saved_output_dir;
         let mut generation = use_signal(|| 0_u64);
         let mut config_for_save = config;
         use_effect(move || {
@@ -593,7 +651,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
 
     // Disable right-click context menu
     use_effect(move || {
-        dioxus::document::eval("document.addEventListener('contextmenu', event => event.preventDefault());");
+        dioxus::document::eval(
+            "document.addEventListener('contextmenu', event => event.preventDefault());",
+        );
     });
 
     // Main event loop to receive background messages
@@ -609,7 +669,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         AppMessage::MetadataFetched(job_id, meta) => {
                             let is_active = *active_job_id.read() == Some(job_id);
                             let is_playlist = meta.entries.as_ref().is_some_and(|e| !e.is_empty());
-                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
+                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
+                            {
                                 job.metadata = Some(meta.clone());
                                 job.status = JobStatus::Ready;
                                 if is_playlist {
@@ -626,7 +687,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                         }
                         AppMessage::FetchError(job_id, err) => {
-                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
+                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
+                            {
                                 job.status = JobStatus::Failed;
                                 job.error = Some(err.clone());
                                 job.push_diagnostic(err.clone());
@@ -636,9 +698,11 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                         }
                         AppMessage::ThumbnailFetched(job_id, bytes) => {
-                            let base64_str = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                            let src = format!("data:image/jpeg;base64,{}", base64_str);
-                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
+                            let base64_str =
+                                base64::engine::general_purpose::STANDARD.encode(&bytes);
+                            let src = format!("data:image/jpeg;base64,{base64_str}");
+                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
+                            {
                                 job.thumbnail_base64 = Some(src.clone());
                                 job.thumbnail_bytes = Some(bytes.clone());
                             }
@@ -651,7 +715,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             // Non-fatal, do not show in user-facing diagnostics UI.
                         }
                         AppMessage::DownloadProgress(job_id, prog) => {
-                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
+                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
+                            {
                                 if prog.filepath.is_some() {
                                     job.output_path = prog.filepath.clone();
                                 }
@@ -659,16 +724,17 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                             if *active_job_id.read() == Some(job_id) {
                                 download.set(DownloadState {
-                                percent: prog.percent,
-                                status: prog.status,
-                                speed: prog.speed,
-                                eta: prog.eta,
-                                size: prog.size_str,
+                                    percent: prog.percent,
+                                    status: prog.status,
+                                    speed: prog.speed,
+                                    eta: prog.eta,
+                                    size: prog.size_str,
                                 });
                             }
                         }
                         AppMessage::DownloadComplete(job_id) => {
-                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
+                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
+                            {
                                 job.status = JobStatus::Done;
 
                                 // Execute post-download action
@@ -688,7 +754,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                     } else if action == "open_folder" {
                                         if let Some(ref path) = job.output_path {
-                                            if let Some(parent) = std::path::Path::new(path).parent() {
+                                            if let Some(parent) =
+                                                std::path::Path::new(path).parent()
+                                            {
                                                 let _ = open::that(parent);
                                             }
                                         } else {
@@ -700,21 +768,36 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             if *active_job_id.read() == Some(job_id) {
                                 status.set(AppStatus::Done);
                             }
+                            // Save history after successful download
+                            save_history(&jobs.read());
                             // Start next jobs if we have available slots
                             start_next_if_available(jobs, tx.clone(), status, download);
                         }
                         AppMessage::DownloadError(job_id, err) => {
                             let is_cancelled = err.contains("cancelled");
-                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
+                            let is_paused = err.contains("paused");
+                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
+                            {
                                 job.error = Some(err.clone());
-                                for line in err.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev() {
+                                for line in err
+                                    .lines()
+                                    .rev()
+                                    .take(20)
+                                    .collect::<Vec<_>>()
+                                    .into_iter()
+                                    .rev()
+                                {
                                     job.push_diagnostic(line.to_string());
                                 }
-                                
+
                                 // Auto-retry on failure (not on user cancellation)
-                                if !is_cancelled && job.retry_count < job.max_retries {
+                                if !is_cancelled && !is_paused && job.retry_count < job.max_retries
+                                {
                                     job.retry_count += 1;
-                                    job.push_diagnostic(format!("Auto-retry {} of {}...", job.retry_count, job.max_retries));
+                                    job.push_diagnostic(format!(
+                                        "Auto-retry {} of {}...",
+                                        job.retry_count, job.max_retries
+                                    ));
                                     job.status = JobStatus::Queued;
                                     let tx_retry = tx.clone();
                                     // Spawn a short delay before retrying (gives network time to recover)
@@ -723,12 +806,26 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         let _ = tx_retry.send(AppMessage::RetryJob(job_id)).await;
                                     });
                                 } else {
-                                    job.status = if is_cancelled { JobStatus::Cancelled } else { JobStatus::Failed };
+                                    job.status = if is_cancelled {
+                                        JobStatus::Cancelled
+                                    } else if is_paused {
+                                        JobStatus::Paused
+                                    } else {
+                                        JobStatus::Failed
+                                    };
                                 }
                             }
                             if *active_job_id.read() == Some(job_id) {
                                 status.set(AppStatus::Error(err));
                             }
+                            if is_paused && *active_job_id.read() == Some(job_id) {
+                                download.set(DownloadState {
+                                    status: "Paused".to_string(),
+                                    ..Default::default()
+                                });
+                            }
+                            // Save history after error/pause
+                            save_history(&jobs.read());
                         }
                         AppMessage::RetryJob(job_id) => {
                             if let Some(job) = jobs.write().iter_mut().find(|j| j.id == job_id) {
@@ -737,6 +834,28 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             // Route through the gated scheduler so retries
                             // respect max_concurrent_downloads.
                             start_next_if_available(jobs, tx.clone(), status, download);
+                        }
+                        AppMessage::PauseJob(job_id) => {
+                            if let Some(job) = jobs.read().iter().find(|job| job.id == job_id) {
+                                job.cancel.pause();
+                                // Save history after pause
+                                save_history(&jobs.read());
+                            }
+                        }
+                        AppMessage::ResumeJob(job_id) => {
+                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
+                            {
+                                job.cancel.resume();
+                                job.status = JobStatus::Downloading;
+                                job.push_diagnostic("Download resumed by user".to_string());
+                            }
+                            if *active_job_id.read() == Some(job_id) {
+                                status.set(AppStatus::Downloading);
+                                download.set(DownloadState {
+                                    status: "Resuming...".to_string(),
+                                    ..Default::default()
+                                });
+                            }
                         }
                         AppMessage::AppUpdateChecked(res) => {
                             app_update.set(match res {
@@ -773,8 +892,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 // Adaptive interval: faster when focused, slower when blurred
                 let interval_ms = if *focused.read() { 100 } else { 500 };
                 tokio::time::sleep(Duration::from_millis(interval_ms)).await;
-                if *focused.read() && watcher.just_triggered() {
-                    if let Some(text) = read_clipboard() {
+                let clipboard_text = read_clipboard();
+                if *focused.read() && watcher.just_triggered(clipboard_text.as_deref()) {
+                    if let Some(text) = clipboard_text {
                         if util::parse_video_url(&text).is_some() {
                             url.set(text.clone());
                             queue_and_fetch_url(
@@ -810,10 +930,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 if crate::windows::context_menu::unregister_context_menu().is_ok() {
                     registered.set(false);
                 }
-            } else {
-                if crate::windows::context_menu::register_context_menu().is_ok() {
-                    registered.set(true);
-                }
+            } else if crate::windows::context_menu::register_context_menu().is_ok() {
+                registered.set(true);
             }
         }
     };
@@ -851,18 +969,14 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let on_download_click = {
         let tx = tx.clone();
         move |_| {
-            let Some(job_id) = *active_job_id.read() else { return };
+            let Some(job_id) = *active_job_id.read() else {
+                return;
+            };
             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
                 job.options = options.read().clone();
             }
             show_more_actions.set(false);
-            begin_job_download(
-                job_id,
-                jobs,
-                tx.clone(),
-                status,
-                download,
-            );
+            begin_job_download(job_id, jobs, tx.clone(), status, download);
         }
     };
 
@@ -896,8 +1010,33 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
         show_more_actions.set(false);
     };
 
+    let on_copy_error_click = move |_| {
+        if let AppStatus::Error(err) = &*status.read() {
+            let _ = write_clipboard(err);
+        }
+    };
+
+    let on_edit_url_click = move |_| {
+        status.set(AppStatus::Idle);
+    };
+
+    let on_retry_click = {
+        let tx = tx.clone();
+        move |_: MouseEvent| {
+            if let Some(job_id) = *active_job_id.read() {
+                let tx_clone = tx.clone();
+                spawn(async move {
+                    let _ = tx_clone.send(AppMessage::RetryJob(job_id)).await;
+                });
+            }
+        }
+    };
+
     let on_title_click = move |_| {
-        let _ = open::that(util::current_link_value(&url.read(), metadata.read().as_ref().and_then(|m| m.id.as_deref())));
+        let _ = open::that(util::current_link_value(
+            &url.read(),
+            metadata.read().as_ref().and_then(|m| m.id.as_deref()),
+        ));
     };
 
     let on_thumb_click = move |_| {
@@ -960,7 +1099,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     };
 
     let on_copy_diagnostics = move |_| {
-        let Some(id) = *active_job_id.read() else { return };
+        let Some(id) = *active_job_id.read() else {
+            return;
+        };
         let Some(text) = jobs
             .read()
             .iter()
@@ -985,7 +1126,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     };
 
     let on_dismiss_diagnostics = move |_| {
-        let Some(id) = *active_job_id.read() else { return };
+        let Some(id) = *active_job_id.read() else {
+            return;
+        };
         if let Some(job) = jobs.write().iter_mut().find(|job| job.id == id) {
             job.diagnostics.clear();
         }
@@ -1149,6 +1292,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                         JobStatus::Done => AppStatus::Done,
                                                         JobStatus::Failed => AppStatus::Error(job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
                                                         JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
+                                                        JobStatus::Paused => AppStatus::Downloading,
                                                     });
                                                 }
                                             },
@@ -1219,6 +1363,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 JobStatus::Done => AppStatus::Done,
                                                                 JobStatus::Failed => AppStatus::Error(next_job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
                                                                 JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
+                                                        JobStatus::Paused => AppStatus::Downloading,
                                                             };
 
                                                             drop(w);
@@ -1290,7 +1435,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         if let Some(meta) = meta_ref.as_ref() {
                         let is_playlist = meta.entries.as_ref().is_some_and(|e| !e.is_empty());
                         let count = meta.entries.as_ref().map(|e| e.len()).unwrap_or(0);
-                        
+
                         let max_height = meta.formats.as_ref()
                             .and_then(|f| f.iter().filter_map(|fmt| fmt.height).max())
                             .unwrap_or(2160); // Default if unknown
@@ -1300,7 +1445,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         let duration_str = meta.duration.map(util::format_duration);
                         let is_show_playlist = *show_playlist.read();
                         let playlist_toggle_text = if is_show_playlist { "▾  Hide videos" } else { "▸  Show videos" };
-                        
+
                         let playlist_rows = if is_show_playlist && meta.entries.is_some() {
                             meta.entries.as_ref().unwrap().iter().enumerate().map(|(idx, entry)| {
                                 let item_no = idx + 1;
@@ -1321,13 +1466,13 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         } else {
                             Vec::new()
                         };
-                        
+
                         let thumb_src = thumbnail_base64.read().clone();
                         let thumb_saved = thumb_saved_to.read().is_some();
                         let thumb_badge_text = if thumb_saved { "✓  Saved — click to open" } else { "⬇  Click to save preview" };
-                        
+
                         let current_link_val = util::current_link_value(&url.read(), meta.id.as_deref());
-                        
+
                         let opts_read = options.read();
                         let mode = opts_read.mode.clone();
                         let is_video_and_audio = mode == DownloadMode::VideoAndAudio;
@@ -1335,7 +1480,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         let is_video_only = mode == DownloadMode::VideoOnly;
                         let is_not_audio_only = mode != DownloadMode::AudioOnly;
                         let is_not_video_only = mode != DownloadMode::VideoOnly;
-                        
+
                         let video_quality = opts_read.video_quality.clone();
                         let audio_quality = opts_read.audio_quality.clone();
                         let format_val = opts_read.format.clone();
@@ -1353,7 +1498,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         class: "thumbnail-container",
                                         title: "Click to save the preview image",
                                         onclick: on_thumb_click,
-                                        
+
                                         if let Some(src) = thumb_src {
                                             {rsx! {
                                                 img {
@@ -1661,7 +1806,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     }}
                                                 }
                                             }
-                                            
+
                                             // Subtitles toggle
                                             span { style: "flex-grow: 1;" }
                                             div {
@@ -1702,7 +1847,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                     }
                                 }
-                                
+
                                 // Download Trigger Button
                                 button {
                                     class: "btn btn-primary btn-large",
@@ -1778,6 +1923,38 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 onclick: on_cancel_click,
                                 "Cancel"
                             }
+                            if let Some(job_id) = *active_job_id.read() {
+                                {
+                                    let is_paused = jobs.read().iter()
+                                        .find(|j| j.id == job_id)
+                                        .map(|j| j.status == JobStatus::Paused)
+                                        .unwrap_or(false);
+
+                                    if is_paused {
+                                        let tx_resume = tx.clone();
+                                        rsx! {
+                                            button {
+                                                class: "btn btn-primary btn-large",
+                                                onclick: move |_| {
+                                                    let _ = tx_resume.send(AppMessage::ResumeJob(job_id));
+                                                },
+                                                "Resume"
+                                            }
+                                        }
+                                    } else {
+                                        let tx_pause = tx.clone();
+                                        rsx! {
+                                            button {
+                                                class: "btn btn-primary btn-large",
+                                                onclick: move |_| {
+                                                    let _ = tx_pause.send(AppMessage::PauseJob(job_id));
+                                                },
+                                                "Pause"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     },
                     AppStatus::Done => {
@@ -1829,8 +2006,26 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             button {
                                 class: "btn btn-large",
                                 style: "width: 160px; margin-top: 8px;",
-                                onclick: on_dismiss_click,
-                                "Dismiss"
+                                onclick: on_retry_click,
+                                "Retry"
+                            }
+                            div {
+                                style: "display: flex; gap: 8px; margin-top: 8px;",
+                                button {
+                                    class: "btn btn-small",
+                                    onclick: on_copy_error_click,
+                                    "Copy error"
+                                }
+                                button {
+                                    class: "btn btn-small",
+                                    onclick: on_edit_url_click,
+                                    "Edit URL"
+                                }
+                                button {
+                                    class: "btn btn-small",
+                                    onclick: on_dismiss_click,
+                                    "Dismiss"
+                                }
                             }
                         }
                     }
@@ -1887,7 +2082,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         div {
                             class: "modal-window",
                             onclick: move |evt| evt.stop_propagation(), // prevent closing click
-                            
+
                             // Modal Header
                             div {
                                 class: "modal-header",
@@ -1898,11 +2093,11 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     "×"
                                 }
                             }
-                            
+
                             // Modal Body
                             div {
                                 class: "modal-body",
-                                
+
                                 // Appearance
                                 div { class: "section-title", "🎨  Appearance" }
                                 div {
@@ -1922,7 +2117,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                     }
                                 }
-                                
+
                                 div { class: "settings-divider" }
 
                                 // Downloads Settings
@@ -1965,7 +2160,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                     }
                                 }
-                                
+
                                 // Format Presets Management
                                 div { class: "settings-divider" }
                                 div { class: "section-title", "⚡  Format Presets" }
@@ -2034,7 +2229,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                     }
                                 }
-                                 
+
                                  // Advanced Settings
                                  div {
                                      class: "settings-row",
@@ -2195,7 +2390,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                     }
                                 }
-                                
+
                                 // yt-dlp updater
                                 div {
                                     class: "settings-row",
@@ -2268,7 +2463,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     }
                                                 }
                                             }
-                                            
+
                                             // ffmpeg details
                                             div {
                                                 class: "settings-row",
@@ -2380,7 +2575,7 @@ mod tests {
         let url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
         let c1 = thumbnail_candidates(url, None);
         assert_eq!(c1.len(), 4, "Should have 4 default candidates");
-        
+
         let meta = VideoMetadata {
             type_name: None,
             id: Some("dQw4w9WgXcQ".to_string()),
@@ -2394,10 +2589,17 @@ mod tests {
             formats: None,
             entries: None,
         };
-        
+
         let c2 = thumbnail_candidates(url, Some(&meta));
         // The list should still have exactly 4 items, because the meta thumbnail is deduplicated
-        assert_eq!(c2.len(), 4, "Should deduplicate the meta thumbnail if it's identical");
-        assert_eq!(c2[0], "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg");
+        assert_eq!(
+            c2.len(),
+            4,
+            "Should deduplicate the meta thumbnail if it's identical"
+        );
+        assert_eq!(
+            c2[0],
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"
+        );
     }
 }
