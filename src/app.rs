@@ -260,8 +260,9 @@ fn start_next_if_available(
     mut status: Signal<AppStatus>,
     mut download: Signal<DownloadState>,
 ) {
-    let max_concurrent = crate::config::AppConfig::load().max_concurrent_downloads;
-    let auto = crate::config::AppConfig::load().auto_continue;
+    let cfg = crate::config::AppConfig::load();
+    let max_concurrent = cfg.max_concurrent_downloads;
+    let auto = cfg.auto_continue;
 
     loop {
         // Atomically: check capacity, find next job, flip it to Downloading.
@@ -475,6 +476,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut preset_name = use_signal(String::new);
     let mut binary_health = use_signal(BinaryHealth::default);
     let mut registered = use_signal(|| false);
+    let mut config = use_signal(crate::config::AppConfig::load);
 
     // Debounced config save: track last saved output_dir to avoid
     // redundant writes. A use_effect watches this and saves after 500ms.
@@ -527,13 +529,11 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 });
             }
 
-            // Auto-update binaries if enabled (load config off the UI thread)
+            // Auto-update binaries if enabled
             {
                 let tx_upd = tx_for_effect.clone();
+                let auto_update = config.read().auto_update_binaries;
                 spawn(async move {
-                    let auto_update = tokio::task::spawn_blocking(|| {
-                        crate::config::AppConfig::load().auto_update_binaries
-                    }).await.unwrap_or(false);
                     if !auto_update {
                         return;
                     }
@@ -557,6 +557,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     {
         let mut saved_ref = last_saved_output_dir.clone();
         let mut generation = use_signal(|| 0_u64);
+        let mut config_for_save = config;
         use_effect(move || {
             let current_dir = options.read().output_dir.clone();
             let saved = saved_ref.read().clone();
@@ -568,7 +569,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     if *generation.read() != gen {
                         return;
                     }
-                    let mut cfg = crate::config::AppConfig::load();
+                    let mut cfg = config_for_save.write();
                     if cfg.output_dir != current_dir {
                         cfg.output_dir = current_dir.clone();
                         if cfg.save().is_ok() {
@@ -671,7 +672,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 job.status = JobStatus::Done;
 
                                 // Execute post-download action
-                                let action = crate::config::AppConfig::load().post_download_action;
+                                let action = config.read().post_download_action.clone();
                                 if action == "open_file" || action == "open_folder" {
                                     let output_dir = if job.options.output_dir.is_empty() {
                                         ".".to_string()
@@ -1538,7 +1539,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     class: "card",
                                     // Format Presets dropdown
                                     {
-                                        let presets = crate::config::AppConfig::load().format_presets;
+                                        let presets = config.read().format_presets.clone();
                                         if presets.is_empty() {
                                             rsx! {}
                                         } else {
@@ -1554,8 +1555,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 let val = evt.value();
                                                                 if let Some(idx_str) = val.strip_prefix("p") {
                                                                     if let Ok(idx) = idx_str.parse::<usize>() {
-                                                                        let cfg = crate::config::AppConfig::load();
-                                                                        cfg.apply_preset(idx, &mut options.write());
+                                                                        config.read().apply_preset(idx, &mut options.write());
                                                                     }
                                                                 }
                                                             },
@@ -1970,7 +1970,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 div { class: "settings-divider" }
                                 div { class: "section-title", "⚡  Format Presets" }
                                 {
-                                    let presets = crate::config::AppConfig::load().format_presets;
+                                    let presets = config.read().format_presets.clone();
                                     if presets.is_empty() {
                                         rsx! {
                                             div {
@@ -1992,9 +1992,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 class: "btn-icon preset-delete-btn",
                                                                 title: "Delete preset",
                                                                 onclick: move |_| {
-                                                                    let mut cfg = crate::config::AppConfig::load();
-                                                                    cfg.remove_preset(i);
-                                                                    let _ = cfg.save();
+                                                                    config.write().remove_preset(i);
+                                                                    let _ = config.read().save();
                                                                 },
                                                                 "🗑"
                                                             }
@@ -2021,15 +2020,14 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             class: "btn btn-small",
                                             onclick: move |_| {
                                                 let opts = options.read().clone();
-                                                let mut cfg = crate::config::AppConfig::load();
                                                 let typed = preset_name.read().trim().to_string();
                                                 let name = if typed.is_empty() {
-                                                    format!("Preset {}", cfg.format_presets.len() + 1)
+                                                    format!("Preset {}", config.read().format_presets.len() + 1)
                                                 } else {
                                                     typed
                                                 };
-                                                cfg.save_preset(name, &opts);
-                                                let _ = cfg.save();
+                                                config.write().save_preset(name, &opts);
+                                                let _ = config.read().save();
                                                 preset_name.set(String::new());
                                             },
                                             "💾 Save as preset"
@@ -2154,7 +2152,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 // System
                                 div { class: "section-title", "🖥  System" }
                                 {
-                                    let auto_update = crate::config::AppConfig::load().auto_update_binaries;
+                                    let auto_update = config.read().auto_update_binaries;
                                     rsx! {
                                         div {
                                             class: "settings-row",
@@ -2166,9 +2164,10 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             div {
                                                 class: "toggle-container",
                                                 onclick: move |_| {
-                                                    let mut cfg = crate::config::AppConfig::load();
-                                                    cfg.auto_update_binaries = !cfg.auto_update_binaries;
-                                                    let _ = cfg.save();
+                                                    let mut w = config.write();
+                                                    w.auto_update_binaries = !w.auto_update_binaries;
+                                                    drop(w);
+                                                    let _ = config.read().save();
                                                 },
                                                 div {
                                                     class: if auto_update { "toggle-switch active" } else { "toggle-switch" },
