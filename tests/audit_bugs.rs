@@ -522,15 +522,24 @@ fn audit_clamp_title_emoji_clipped_to_bytes() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG: `on_thumb_click` calls `save_thumbnail` which silently
-// swallows `std::fs::write` errors.
+// BUG: `on_thumb_click` -> `save_thumbnail` used
+// `std::fs::write(&path, bytes).is_ok()`, swallowing the error so
+// the user got no feedback when the disk was full or the path was
+// read-only.
+// FIXED in audit-fix Task 2.12: `save_thumbnail` now propagates the
+// error to a `thumb_save_error: Signal<Option<String>>` and the UI
+// surfaces it.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_save_thumbnail_silently_swallows_errors() {
     let src = std::fs::read_to_string("src/app.rs").unwrap();
     assert!(
-        src.contains("if std::fs::write(&path, bytes).is_ok()"),
-        "save_thumbnail uses `.is_ok()` and discards the error"
+        src.contains("thumb_save_error"),
+        "app.rs should track a thumb_save_error signal"
+    );
+    assert!(
+        !src.contains("if std::fs::write(&path, bytes).is_ok()"),
+        "save_thumbnail still uses `.is_ok()` and discards the error"
     );
 }
 

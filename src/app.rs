@@ -158,6 +158,7 @@ fn save_thumbnail(
     metadata: &Option<VideoMetadata>,
     options: &DownloadOptions,
     mut thumb_saved_to: Signal<Option<String>>,
+    mut thumb_save_error: Signal<Option<String>>,
 ) {
     let Some(bytes) = thumbnail_bytes else { return };
     let title = metadata
@@ -166,8 +167,15 @@ fn save_thumbnail(
         .unwrap_or_else(|| "thumbnail".to_string());
     let path =
         util::thumbnail_save_path(&options.output_dir, &title, |p| std::path::Path::new(p).exists());
-    if std::fs::write(&path, bytes).is_ok() {
-        thumb_saved_to.set(Some(path));
+    match std::fs::write(&path, bytes) {
+        Ok(()) => {
+            thumb_save_error.set(None);
+            thumb_saved_to.set(Some(path));
+        }
+        Err(err) => {
+            tracing::error!(?err, path = %path, "save_thumbnail failed");
+            thumb_save_error.set(Some(format!("Не удалось сохранить превью: {err}")));
+        }
     }
 }
 
@@ -396,6 +404,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut thumbnail_base64 = use_signal(|| None::<String>);
     let mut thumbnail_bytes = use_signal(|| None::<Vec<u8>>);
     let mut thumb_saved_to = use_signal(|| None::<String>);
+    let mut thumb_save_error = use_signal(|| None::<String>);
     let mut show_playlist = use_signal(|| false);
     let mut options = use_signal(DownloadOptions::default);
     let mut show_settings = use_signal(|| false);
@@ -763,6 +772,7 @@ fn current_link_value(url: &str, metadata: Option<&VideoMetadata>) -> String {
                 &metadata.read(),
                 &options.read(),
                 thumb_saved_to,
+                thumb_save_error,
             );
         }
     };
