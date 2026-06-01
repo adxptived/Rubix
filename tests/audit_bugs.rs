@@ -102,16 +102,19 @@ fn audit_current_link_snapshots_in_source() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// EDGE CASE: `selected_or_all_playlist_items` (in queue.rs) treats an
-// *empty* selection as "select everything". The user can never express
-// "download nothing" without deleting the job.
+// EDGE CASE: `selected_or_all_playlist_items` (in queue.rs) treated an
+// *empty* selection as "select everything". The user could never
+// express "download nothing" without deleting the job.
+// FIXED in audit-fix Task 1.4: a `selection_acknowledged` flag flips
+// on the first user interaction; afterwards an empty list means
+// "download nothing".
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_playlist_cannot_deselect_all() {
     let src = std::fs::read_to_string("src/queue.rs").unwrap();
     assert!(
-        src.contains("if self.selected_playlist_items.is_empty()"),
-        "queue.rs still conflates 'empty' with 'all selected' — should distinguish them"
+        src.contains("selection_acknowledged"),
+        "queue.rs no longer distinguishes 'empty' from 'all selected' — regression"
     );
 }
 

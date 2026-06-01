@@ -26,6 +26,12 @@ pub struct DownloadJob {
     pub thumbnail_base64: Option<String>,
     pub thumbnail_bytes: Option<Vec<u8>>,
     pub selected_playlist_items: Vec<usize>,
+    /// `false` until the user explicitly touches the selection. While
+    /// `false`, an empty `selected_playlist_items` is treated as
+    /// "select every entry" (initial UX). Once the user has toggled
+    /// anything, the flag flips to `true` and an empty selection
+    /// means "download nothing".
+    pub selection_acknowledged: bool,
     pub options: DownloadOptions,
     pub progress: ProgressUpdate,
     pub error: Option<String>,
@@ -44,6 +50,7 @@ impl DownloadJob {
             thumbnail_base64: None,
             thumbnail_bytes: None,
             selected_playlist_items: Vec::new(),
+            selection_acknowledged: false,
             options,
             progress: ProgressUpdate::default(),
             error: None,
@@ -64,7 +71,10 @@ impl DownloadJob {
         if self.playlist_count() == 0 {
             return Vec::new();
         }
-        if self.selected_playlist_items.is_empty() {
+        // First-time UX: an empty selection before the user has
+        // touched it means "everything". Once the user has toggled
+        // anything, the empty list means "nothing".
+        if self.selected_playlist_items.is_empty() && !self.selection_acknowledged {
             (1..=self.playlist_count()).collect()
         } else {
             let mut items = self.selected_playlist_items.clone();
@@ -82,16 +92,19 @@ impl DownloadJob {
 
     pub fn select_all_playlist_items(&mut self) {
         self.selected_playlist_items = (1..=self.playlist_count()).collect();
+        self.selection_acknowledged = true;
     }
 
     pub fn clear_playlist_selection(&mut self) {
         self.selected_playlist_items.clear();
+        self.selection_acknowledged = true;
     }
 
     pub fn toggle_playlist_item(&mut self, item: usize) {
         if item == 0 || item > self.playlist_count() {
             return;
         }
+        self.selection_acknowledged = true;
         if let Some(pos) = self.selected_playlist_items.iter().position(|n| *n == item) {
             self.selected_playlist_items.remove(pos);
         } else {
@@ -241,8 +254,10 @@ mod tests {
             DownloadOptions::default(),
         );
         job.metadata = Some(playlist_meta(3));
+        // After touching the list, an empty state means "nothing".
+        job.select_all_playlist_items();
         job.toggle_playlist_item(2);
-        assert_eq!(job.selected_or_all_playlist_items(), vec![2]);
+        assert_eq!(job.selected_or_all_playlist_items(), vec![1, 3]);
         job.toggle_playlist_item(2);
         assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3]);
     }
@@ -284,17 +299,50 @@ mod tests {
         job.select_all_playlist_items();
         assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3, 4, 5]);
 
-        // Clearing selection returns to default (which behaves as all)
+        // Clearing selection flips the acknowledged flag — the user
+        // has now expressed an intent and an empty list means nothing.
         job.clear_playlist_selection();
-        assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3, 4, 5]);
+        assert!(job.selected_or_all_playlist_items().is_empty());
 
-        // Toggling one item makes it the *only* selected item initially
+        // Toggling one item re-populates.
         job.toggle_playlist_item(2);
         assert_eq!(job.selected_or_all_playlist_items(), vec![2]);
-        
+
         // Options derived from job use selected items
         let opts = job.options_for_download();
         assert_eq!(opts.playlist_items, vec![2]);
+    }
+
+    #[test]
+    fn playlist_can_deselect_all() {
+        let mut job = DownloadJob::new(
+            1,
+            "https://youtube.com/playlist?list=x".into(),
+            DownloadOptions::default(),
+        );
+        job.metadata = Some(playlist_meta(3));
+        // Simulate the user clicking each row to uncheck it.
+        // select_all first so toggling has a known starting point.
+        job.select_all_playlist_items();
+        for n in 1..=3 {
+            job.toggle_playlist_item(n);
+        }
+        assert!(job.selected_or_all_playlist_items().is_empty());
+    }
+
+    #[test]
+    fn playlist_clear_then_toggle_one() {
+        let mut job = DownloadJob::new(
+            1,
+            "https://youtube.com/playlist?list=x".into(),
+            DownloadOptions::default(),
+        );
+        job.metadata = Some(playlist_meta(3));
+        job.clear_playlist_selection();
+        job.toggle_playlist_item(1);
+        // After clear+acknowledge, the next toggle should reflect only
+        // the explicit selection.
+        assert_eq!(job.selected_or_all_playlist_items(), vec![1]);
     }
 
     #[test]
