@@ -119,8 +119,8 @@ fn trigger_fetch(
     thumb_saved_to: &mut Signal<Option<String>>,
     show_playlist: &mut Signal<bool>,
 ) {
-    if !util::is_valid_youtube_url(&url_val) {
-        status.set(AppStatus::Error("Please enter a valid YouTube link.".to_string()));
+    if util::parse_video_url(&url_val).is_none() {
+        status.set(AppStatus::Error("Please enter a valid YouTube video link.".to_string()));
         return;
     }
 
@@ -313,8 +313,8 @@ fn queue_and_fetch_url(
     let urls = if urls.is_empty() { vec![url_val] } else { urls };
 
     for candidate in urls {
-        if !util::is_valid_youtube_url(&candidate) {
-            status.set(AppStatus::Error("Please enter a valid YouTube link.".to_string()));
+        if util::parse_video_url(&candidate).is_none() {
+            status.set(AppStatus::Error("Please enter a valid YouTube video link.".to_string()));
             continue;
         }
 
@@ -619,7 +619,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 tokio::time::sleep(Duration::from_millis(60)).await;
                 if *focused.read() && watcher.just_triggered() {
                     if let Some(text) = read_clipboard() {
-                        if util::is_valid_youtube_url(&text) {
+                        if util::parse_video_url(&text).is_some() {
                             url.set(text.clone());
                             queue_and_fetch_url(
                                 text,
@@ -666,7 +666,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
         let tx = tx.clone();
         move |_| {
             if let Some(text) = read_clipboard() {
-                if util::is_valid_youtube_url(&text) {
+                if util::parse_video_url(&text).is_some() {
                     url.set(text.clone());
                     queue_and_fetch_url(
                         text,
@@ -964,6 +964,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     let title = job.metadata.as_ref().map(|m| util::clamp_title(&m.title, 36)).unwrap_or_else(|| util::clamp_title(&job.url, 36));
                                     let selected_count = job.selected_or_all_playlist_items().len();
                                     let playlist_count = job.playlist_count();
+                                    let tx_for_retry = tx.clone();
                                     rsx! {
                                         div {
                                             key: "{job_id}",
@@ -1001,6 +1002,17 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 span { class: "queue-count", "{selected_count}/{playlist_count}" }
                                             } else {
                                                 span { class: "queue-count", "" }
+                                            }
+                                            if job.status == JobStatus::Failed || job.status == JobStatus::Cancelled {
+                                                button {
+                                                    class: "queue-retry-btn",
+                                                    title: "Retry download",
+                                                    onclick: move |evt: MouseEvent| {
+                                                        evt.stop_propagation();
+                                                        let _ = tx_for_retry.send(AppMessage::RetryJob(job_id));
+                                                    },
+                                                    "↻"
+                                                }
                                             }
                                             button {
                                                 class: "queue-remove-btn",
