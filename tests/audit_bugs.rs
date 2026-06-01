@@ -20,16 +20,24 @@ use std::path::Path;
 use util::*;
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG 1: docs/AGENTS.md claims the project is `egui/eframe`, but the
+// BUG 1: docs/AGENTS.md claimed the project is `egui/eframe`, but the
 // actual code uses Dioxus. The file is reachable from the repository
 // root and misleads new contributors.
+// FIXED in audit-fix Task 1.3: agents.md now describes the actual
+// Dioxus 0.6 stack and no longer references `theme.rs` or
+// `core/ffmpeg.rs`.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_documentation_drift_egui_vs_dioxus() {
     let agents = std::fs::read_to_string("agents.md").expect("agents.md");
+    // After the fix, the document must describe the actual stack.
     assert!(
-        agents.contains("egui") || agents.contains("eframe"),
-        "agents.md should be flagged as out of date — it still claims egui/eframe"
+        agents.contains("dioxus"),
+        "agents.md should now mention the real Dioxus stack"
+    );
+    assert!(
+        !agents.contains("egui") && !agents.contains("eframe"),
+        "agents.md still references egui/eframe"
     );
     let cargo = std::fs::read_to_string("Cargo.toml").expect("Cargo.toml");
     assert!(cargo.contains("dioxus"), "Cargo.toml should use Dioxus (it does)");

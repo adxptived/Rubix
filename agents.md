@@ -2,7 +2,7 @@
 
 ## Суть программы
 
-**Rubix** — настольный GUI-загрузчик видео/аудио с YouTube на Rust (`egui` / `eframe` + `yt-dlp` / `ffmpeg`).
+**Rubix** — настольный GUI-загрузчик видео/аудио с YouTube на Rust (`dioxus` 0.6 + `tokio` + `yt-dlp` / `ffmpeg`).
 
 ### Основной сценарий
 1. Вставка ссылки YouTube (авто-вставка / Paste / Ctrl+V / Find).
@@ -18,19 +18,21 @@
 ```
 src/
 ├── main.rs              — точка входа, tokio runtime, системные CJK шрифты
-├── app.rs               — вся UI-логика (YtDownloaderApp, eframe::App)
+├── app.rs               — корневой `#[component]` Dioxus, вся UI-логика (signals, use_future, use_effect)
 ├── clipboard.rs         — чтение буфера обмена (arboard)
-├── theme.rs             — дизайн-токены (светлая/тёмная тема)
 ├── util.rs              — хелперы: URL, форматирование, thumbnail path (покрыты тестами)
+├── queue.rs             — состояние очереди загрузок (DownloadJob, JobStatus, BinaryHealth)
 ├── core/
-│   ├── download.rs      — запуск yt-dlp, парсинг прогресса, cancel_rx
+│   ├── download.rs      — запуск yt-dlp, парсинг прогресса, cancel_flag
 │   ├── metadata.rs      — fetch_metadata (--dump-single-json --flat-playlist)
-│   ├── update.rs        — self-update приложения (GitHub Releases API)
-│   └── ffmpeg.rs        — (placeholder)
+│   ├── binaries.rs      — поиск yt-dlp / ffmpeg, arch probe
+│   └── update.rs        — self-update приложения (GitHub Releases API)
 ├── ui/
-│   └── options.rs       — DownloadOptions, DownloadMode
+│   ├── options.rs       — DownloadOptions, DownloadMode
+│   └── preview.rs       — модальное превью метаданных
 └── windows/
-    └── context_menu.rs  — регистрация/снятие пункта контекстного меню Windows
+    ├── context_menu.rs  — регистрация/снятие пункта контекстного меню Windows
+    └── paste_watcher.rs — Win32-хук Ctrl+V (различает AltGr / раскладки)
 ```
 
 ---
