@@ -54,6 +54,7 @@ body {
   --danger: #c85050;
   --shadow: rgba(0, 0, 0, 0.4);
   --backdrop: rgba(0, 0, 0, 0.7);
+  --fg-muted: #8b9a98;
 }
 
 :root.light {
@@ -70,6 +71,7 @@ body {
   --danger: #c85050;
   --shadow: rgba(0, 0, 0, 0.08);
   --backdrop: rgba(0, 0, 0, 0.5);
+  --fg-muted: #6b7280;
 }
 
 .app-container {
@@ -720,7 +722,7 @@ body {
   font-size: 11px;
   font-weight: 700;
   color: var(--text);
-  mix-blend-mode: difference;
+  text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg);
 }
 
 .stats-grid {
@@ -1264,7 +1266,7 @@ body {
   left: 24px;
   top: 50%;
   transform: translateY(-50%);
-  background-color: #1e222a;
+  background-color: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
   padding: 6px 10px;

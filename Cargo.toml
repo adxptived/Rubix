@@ -22,7 +22,6 @@ regex = "1.10"
 url = "2.5"
 toml = "0.8"
 sha2 = "0.10"
-chrono = { version = "0.4", features = ["serde"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [build-dependencies]
