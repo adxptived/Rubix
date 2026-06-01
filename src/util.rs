@@ -228,6 +228,12 @@ pub fn thumbnail_save_path(dir: &str, title: &str, exists: impl Fn(&str) -> bool
 /// *physical* key still maps to V. We accept either so Ctrl+V works on any
 /// keyboard layout.
 ///
+/// `alt_held` distinguishes AltGr from a real Ctrl. On European layouts,
+/// AltGr is reported by Windows as a Ctrl+Alt chord, so naively listening
+/// for `ctrl` would fire the paste action every time the user typed a
+/// AltGr-symbol (e.g. `AltGr+V` to insert `√`). Reject the shortcut when
+/// Alt is also held.
+///
 /// Kept as a tested, pure helper that documents the paste-shortcut rule; the
 /// live Windows path uses OS-level polling (`windows::paste_watcher`).
 #[allow(dead_code)]
@@ -236,8 +242,9 @@ pub fn is_paste_shortcut(
     ctrl_or_cmd: bool,
     logical_is_v: bool,
     physical_is_v: bool,
+    alt_held: bool,
 ) -> bool {
-    pressed && ctrl_or_cmd && (logical_is_v || physical_is_v)
+    pressed && ctrl_or_cmd && !alt_held && (logical_is_v || physical_is_v)
 }
 
 /// A short, single-line label that never overflows the hero card.
@@ -422,23 +429,31 @@ mod tests {
     #[test]
     fn paste_shortcut_latin_layout() {
         // Ctrl+V on a Latin layout: logical key is V.
-        assert!(is_paste_shortcut(true, true, true, true));
+        assert!(is_paste_shortcut(true, true, true, true, false));
     }
 
     #[test]
     fn paste_shortcut_cyrillic_layout() {
         // Ctrl+V on a Russian layout: logical key is "м" (not V),
         // but the physical key is still V -> must still paste.
-        assert!(is_paste_shortcut(true, true, false, true));
+        assert!(is_paste_shortcut(true, true, false, true, false));
     }
 
     #[test]
     fn paste_shortcut_requires_modifier_and_press() {
         // No Ctrl/Cmd held.
-        assert!(!is_paste_shortcut(true, false, true, true));
+        assert!(!is_paste_shortcut(true, false, true, true, false));
         // Key released, not pressed.
-        assert!(!is_paste_shortcut(false, true, true, true));
+        assert!(!is_paste_shortcut(false, true, true, true, false));
         // Some other key entirely (neither logical nor physical V).
-        assert!(!is_paste_shortcut(true, true, false, false));
+        assert!(!is_paste_shortcut(true, true, false, false, false));
+    }
+
+    #[test]
+    fn paste_shortcut_rejects_altgr_chord() {
+        // AltGr+V on a European layout produces a Ctrl+Alt+V chord
+        // and the user wants the resulting symbol ("√"), not a paste.
+        assert!(!is_paste_shortcut(true, true, true, true, true));
+        assert!(!is_paste_shortcut(true, true, false, true, true));
     }
 }

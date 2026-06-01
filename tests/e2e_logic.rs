@@ -91,13 +91,15 @@ fn e2e_ctrl_v_works_on_any_keyboard_layout() {
     // layout-independent physical key.
 
     // English layout: logical V present.
-    assert!(is_paste_shortcut(true, true, true, true));
+    assert!(is_paste_shortcut(true, true, true, true, false));
 
     // Russian layout: logical key is NOT V, physical key IS V.
-    assert!(is_paste_shortcut(true, true, false, true));
+    assert!(is_paste_shortcut(true, true, false, true, false));
 
     // Negative cases.
-    assert!(!is_paste_shortcut(true, false, true, true)); // no Ctrl/Cmd
-    assert!(!is_paste_shortcut(false, true, true, true)); // key released
-    assert!(!is_paste_shortcut(true, true, false, false)); // not the V key
+    assert!(!is_paste_shortcut(true, false, true, true, false)); // no Ctrl/Cmd
+    assert!(!is_paste_shortcut(false, true, true, true, false)); // key released
+    assert!(!is_paste_shortcut(true, true, false, false, false)); // not the V key
+    // AltGr is held -> reject the chord so AltGr+V produces √, not a paste.
+    assert!(!is_paste_shortcut(true, true, true, true, true));
 }
