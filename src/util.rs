@@ -86,12 +86,10 @@ pub fn parse_batch_input(text: &str, max_urls: Option<usize>) -> Vec<String> {
             continue;
         }
         // Validate that this line contains a YouTube URL with an extractable ID
-        if extract_youtube_id(trimmed).is_some() {
-            // Deduplicate by video ID to catch duplicate URLs in different forms
-            if let Some(id) = extract_youtube_id(trimmed) {
-                if seen.insert(id) {
-                    urls.push(trimmed.to_string());
-                }
+        // Deduplicate by video ID to catch duplicate URLs in different forms
+        if let Some(id) = extract_youtube_id(trimmed) {
+            if seen.insert(id) {
+                urls.push(trimmed.to_string());
             }
         }
     }

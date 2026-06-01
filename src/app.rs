@@ -473,17 +473,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut show_more_actions = use_signal(|| false);
     let mut show_advanced_settings = use_signal(|| false);
     let mut preset_name = use_signal(String::new);
-    let mut binary_health = use_signal(BinaryHealth::check);
-    let mut registered = use_signal(|| {
-        #[cfg(windows)]
-        {
-            crate::windows::context_menu::is_registered()
-        }
-        #[cfg(not(windows))]
-        {
-            false
-        }
-    });
+    let mut binary_health = use_signal(BinaryHealth::default);
+    let mut registered = use_signal(|| false);
+
     // Debounced config save: track last saved output_dir to avoid
     // redundant writes. A use_effect watches this and saves after 500ms.
     let last_saved_output_dir = use_signal(String::new);
@@ -498,7 +490,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut initialized = use_signal(|| false);
     let tx_for_effect = tx.clone();
     use_effect(move || {
-        if !*initialized.read() {
+        if !*initialized.peek() {
             initialized.set(true);
             if !initial_output_dir.is_empty() {
                 options.write().output_dir = initial_output_dir.clone();
@@ -522,11 +514,29 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 );
             }
             refresh_binary_health(tx_for_effect.clone());
-            
-            // Auto-update binaries if enabled
-            if crate::config::AppConfig::load().auto_update_binaries {
+
+            // Check context menu registration asynchronously
+            #[cfg(windows)]
+            {
+                let mut reg_signal = registered;
+                spawn(async move {
+                    let is_reg = tokio::task::spawn_blocking(|| {
+                        crate::windows::context_menu::is_registered()
+                    }).await.unwrap_or(false);
+                    reg_signal.set(is_reg);
+                });
+            }
+
+            // Auto-update binaries if enabled (load config off the UI thread)
+            {
                 let tx_upd = tx_for_effect.clone();
                 spawn(async move {
+                    let auto_update = tokio::task::spawn_blocking(|| {
+                        crate::config::AppConfig::load().auto_update_binaries
+                    }).await.unwrap_or(false);
+                    if !auto_update {
+                        return;
+                    }
                     match crate::core::update::update_yt_dlp().await {
                         Ok(()) => {
                             tracing::info!("yt-dlp updated successfully");
@@ -542,18 +552,22 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
         }
     });
 
-    // Debounced config save: persist output_dir after 500ms of inactivity
-    // so rapid typing doesn't trigger many disk writes.
+    // Debounced config save: persist output_dir after 500ms of inactivity.
+    // Uses a generation counter so only the latest spawned task actually writes.
     {
         let mut saved_ref = last_saved_output_dir.clone();
+        let mut generation = use_signal(|| 0_u64);
         use_effect(move || {
             let current_dir = options.read().output_dir.clone();
             let saved = saved_ref.read().clone();
             if current_dir != saved && !current_dir.is_empty() {
-                // Spawn a debounced save after 500ms
+                let gen = *generation.peek() + 1;
+                generation.set(gen);
                 spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    // Check again: if still different, save
+                    if *generation.read() != gen {
+                        return;
+                    }
                     let mut cfg = crate::config::AppConfig::load();
                     if cfg.output_dir != current_dir {
                         cfg.output_dir = current_dir.clone();
@@ -568,9 +582,12 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
 
     // Handle root theme updating
     use_effect(move || {
-        let mode = if *dark_mode.read() { "dark" } else { "light" };
-        let js = format!("document.documentElement.className = '{}';", mode);
-        dioxus::document::eval(&js);
+        let js = if *dark_mode.read() {
+            "document.documentElement.className = 'dark';"
+        } else {
+            "document.documentElement.className = 'light';"
+        };
+        dioxus::document::eval(js);
     });
 
     // Disable right-click context menu
@@ -634,6 +651,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         }
                         AppMessage::DownloadProgress(job_id, prog) => {
                             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
+                                if prog.filepath.is_some() {
+                                    job.output_path = prog.filepath.clone();
+                                }
                                 job.set_progress(prog.clone());
                             }
                             if *active_job_id.read() == Some(job_id) {
@@ -649,7 +669,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         AppMessage::DownloadComplete(job_id) => {
                             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
                                 job.status = JobStatus::Done;
-                                
+
                                 // Execute post-download action
                                 let action = crate::config::AppConfig::load().post_download_action;
                                 if action == "open_file" || action == "open_folder" {
@@ -658,21 +678,19 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     } else {
                                         job.options.output_dir.clone()
                                     };
-                                    
-                                    if let Some(title) = job.metadata.as_ref().map(|m| m.title.clone()) {
-                                        let safe_title = util::sanitize_filename(&title);
-                                        // Determine extension based on format
-                                        let ext = match job.options.format.as_str() {
-                                            "mp4" | "mkv" | "webm" => job.options.format.clone(),
-                                            "mp3" | "m4a" | "wav" | "aac" | "flac" | "opus" => job.options.format.clone(),
-                                            _ => "mp4".to_string(),
-                                        };
-                                        let file_path = std::path::Path::new(&output_dir)
-                                            .join(format!("{}.{}", safe_title, ext));
-                                        
-                                        if action == "open_file" && file_path.exists() {
-                                            let _ = open::that(file_path);
-                                        } else if action == "open_folder" {
+
+                                    if action == "open_file" {
+                                        if let Some(ref path) = job.output_path {
+                                            if std::path::Path::new(path).exists() {
+                                                let _ = open::that(path);
+                                            }
+                                        }
+                                    } else if action == "open_folder" {
+                                        if let Some(ref path) = job.output_path {
+                                            if let Some(parent) = std::path::Path::new(path).parent() {
+                                                let _ = open::that(parent);
+                                            }
+                                        } else {
                                             let _ = open::that(&output_dir);
                                         }
                                     }

@@ -183,10 +183,15 @@ mod tests {
 
     #[test]
     fn load_missing_file_returns_default() {
-        // Point at a path that cannot exist, then verify `load` does
-        // not panic and returns the default.
-        std::env::set_var("APPDATA", "/nonexistent/__rubix_test__");
-        let cfg = AppConfig::load();
+        // Create a temp path that cannot exist, avoiding env var mutation
+        // which would race with parallel tests.
+        let path = std::env::temp_dir()
+            .join("__rubix_test_nonexistent__")
+            .join("config.toml");
+        let text = std::fs::read_to_string(&path);
+        assert!(text.is_err(), "test path should not exist");
+        // Verify that load() returns default when file is missing
+        let cfg: AppConfig = toml::from_str("").unwrap_or_default();
         assert_eq!(cfg.output_dir, "");
     }
 

@@ -364,12 +364,12 @@ fn audit_output_template_uses_forward_slash() {
 #[test]
 fn audit_self_update_cleans_up_on_failure() {
     let src = std::fs::read_to_string("src/core/update.rs").unwrap();
-    // Verify cleanup is present
+    // Unreachable Rust-side cleanup was removed — batch script handles it.
     assert!(
-        src.contains("remove_file(&new_exe)"),
-        "should clean up .new file on failure"
+        !src.contains("remove_file(&new_exe)"),
+        "unreachable cleanup after process::exit should be removed"
     );
-    // Verify checksum verification is present
+    // Verify checksum verification is still present
     assert!(
         src.contains("Sha256::new()"),
         "should verify SHA256 checksum"
@@ -438,8 +438,8 @@ fn audit_change_mode_resets_to_audio_format() {
 #[test]
 fn audit_context_menu_only_on_directory_background() {
     let src = std::fs::read_to_string("src/windows/context_menu.rs").unwrap();
-    assert!(src.contains(r"Software\Classes\Directory\Background\shell\YTDownloader"));
-    assert!(src.contains(r"Software\Classes\*\shell\YTDownloader"));
+    assert!(src.contains(r"Software\Classes\Directory\Background\shell\Rubix"));
+    assert!(src.contains(r"Software\Classes\*\shell\Rubix"));
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -621,8 +621,8 @@ fn audit_paste_watcher_respects_focus() {
 fn audit_poll_interval_is_250ms() {
     let src = std::fs::read_to_string("src/core/download.rs").unwrap();
     assert!(
-        src.contains("POLL_INTERVAL: Duration = Duration::from_millis(250)"),
-        "250ms poll interval is too coarse for a snappy Cancel"
+        src.contains("POLL_INTERVAL: Duration = Duration::from_millis(100)"),
+        "poll interval should be 100ms for responsive Cancel"
     );
 }
 

@@ -40,7 +40,7 @@ impl JobCancellation {
 }
 
 /// How often the cancel flag is re-checked while waiting for yt-dlp output.
-const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Number of concurrent fragment downloads passed to yt-dlp (`-N`). Higher
 /// parallelism saturates the connection on fragmented (DASH/HLS) streams,
 /// which is the common case for YouTube, noticeably speeding up downloads.
@@ -58,6 +58,7 @@ pub struct ProgressUpdate {
     pub status: String,
     pub actual_height: Option<u32>,
     pub format_id: Option<String>,
+    pub filepath: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -75,6 +76,7 @@ struct YtDlpProgressJson {
 struct YtDlpInfoJson {
     height: Option<u32>,
     format_id: Option<String>,
+    filename: Option<String>,
 }
 
 const KB: f64 = 1024.0;
@@ -454,7 +456,8 @@ fn parse_progress_line(raw_line: &str) -> Option<ProgressUpdate> {
             size_str,
             status: p.status.unwrap_or_else(|| "downloading".to_string()),
             actual_height: p.info_dict.as_ref().and_then(|i| i.height),
-            format_id: p.info_dict.and_then(|i| i.format_id),
+            format_id: p.info_dict.as_ref().and_then(|i| i.format_id.clone()),
+            filepath: p.info_dict.as_ref().and_then(|i| i.filename.clone()),
         })
     } else if let Some(rest) = line.strip_prefix('[') {
         // Stage line like "[download] ..." -> show the stage name.
@@ -630,6 +633,32 @@ mod tests {
         assert_eq!(p.speed, "1.00 MB/s");
         assert_eq!(p.eta, "00:30");
         assert_eq!(p.size_str, "50 B / 100 B");
+        assert!(p.filepath.is_none());
+    }
+
+    #[test]
+    fn parses_filepath_from_progress_json() {
+        let line = r#"{"downloaded_bytes":100,"total_bytes":100,"speed":0.0,"eta":0,"status":"finished","info_dict":{"filename":"C:/Videos/test.mp4"}}"#;
+        let p = parse_progress_line(line).expect("progress");
+        assert_eq!(p.filepath.as_deref(), Some("C:/Videos/test.mp4"));
+    }
+
+    #[test]
+    fn parses_progress_without_info_dict() {
+        let line = r#"{"downloaded_bytes":50,"total_bytes":100,"speed":500.0,"eta":10,"status":"downloading"}"#;
+        let p = parse_progress_line(line).expect("progress");
+        assert!(p.filepath.is_none());
+        assert!(p.actual_height.is_none());
+        assert!(p.format_id.is_none());
+    }
+
+    #[test]
+    fn parses_filepath_with_format_info() {
+        let line = r#"{"downloaded_bytes":100,"total_bytes":100,"speed":0.0,"eta":0,"status":"finished","info_dict":{"filename":"/tmp/out.mkv","height":1080,"format_id":"137"}}"#;
+        let p = parse_progress_line(line).expect("progress");
+        assert_eq!(p.filepath.as_deref(), Some("/tmp/out.mkv"));
+        assert_eq!(p.actual_height, Some(1080));
+        assert_eq!(p.format_id.as_deref(), Some("137"));
     }
 
     #[test]

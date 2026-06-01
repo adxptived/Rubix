@@ -62,14 +62,17 @@ fn is_newer_semver(latest: &str, current: &str) -> Result<bool> {
             .context("invalid major version")?;
         let minor = parts
             .next()
-            .unwrap_or("0")
+            .context("missing minor version")?
             .parse::<u64>()
             .context("invalid minor version")?;
         let patch = parts
             .next()
-            .unwrap_or("0")
+            .context("missing patch version")?
             .parse::<u64>()
             .context("invalid patch version")?;
+        if parts.next().is_some() {
+            anyhow::bail!("version has more than 3 components: {version}");
+        }
         Ok((major, minor, patch))
     }
     Ok(parse(latest)? > parse(current)?)
@@ -136,10 +139,7 @@ pub async fn run_self_update(latest_version: &str) -> Result<()> {
     let new_exe = current_exe.with_extension("new");
     std::fs::write(&new_exe, &bytes).context("failed to write new exe")?;
 
-    // Best-effort cleanup if swap fails
-    let result = swap_and_restart(&current_exe, &new_exe);
-    let _ = std::fs::remove_file(&new_exe);
-    result
+    swap_and_restart(&current_exe, &new_exe)
 }
 
 /// Update the bundled `bin/yt-dlp.exe` in place using yt-dlp's own `-U`, or by
@@ -223,16 +223,16 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
         // injection via special characters in file paths (&, |, ^, etc.)
         let script = format!(
             "@echo off\r\n\
-             setlocal\r\n\
-             set CUR=\"{cur}\"\r\n\
-             set NEW=\"{new}\"\r\n\
-             set /a RETRIES=0\r\n\
+             setlocal enabledelayedexpansion\r\n\
+             set CUR={cur}\r\n\
+             set NEW={new}\r\n\
+             set RETRIES=0\r\n\
              :retry\r\n\
              del \"%CUR%\" 2>nul\r\n\
-             ren \"%NEW%\" \"%CUR:~1,-1%\"\r\n\
+             ren \"%NEW%\" \"%CUR%\"\r\n\
              if errorlevel 1 (\r\n\
                set /a RETRIES+=1\r\n\
-               if %RETRIES% LSS 10 (\r\n\
+               if !RETRIES! LSS 10 (\r\n\
                  timeout /t 1 /nobreak >nul\r\n\
                  goto retry\r\n\
                ) else (\r\n\
@@ -240,7 +240,7 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
                )\r\n\
              )\r\n\
              if exist \"%NEW%\" del \"%NEW%\" 2>nul\r\n\
-             start \"\" \"%CUR:~1,-1%\"\r\n\
+             start \"\" \"%CUR%\"\r\n\
              del \"%~f0\"\r\n\
              endlocal\r\n"
         );
@@ -265,6 +265,8 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn update_batch_has_retry_loop() {
         let src = std::fs::read_to_string(file!()).unwrap();
@@ -275,7 +277,62 @@ mod tests {
         );
         // The retry must come before the ren command; check ordering.
         let retry_pos = src.find(":retry").expect(":retry present");
-        let ren_pos = src.find("ren %NEW%").expect("ren present");
+        let ren_pos = src.find(r#"ren \"%NEW%\""#).expect("ren present");
         assert!(retry_pos < ren_pos, ":retry must precede the ren command");
+    }
+
+    #[test]
+    fn batch_uses_delayed_expansion() {
+        let src = std::fs::read_to_string(file!()).unwrap();
+        assert!(
+            src.contains("enabledelayedexpansion"),
+            "batch must use setlocal enabledelayedexpansion"
+        );
+        assert!(
+            src.contains("!RETRIES!"),
+            "RETRIES must use delayed expansion syntax (!RETRIES!)"
+        );
+    }
+
+    #[test]
+    fn semver_accepts_valid_versions() {
+        assert!(is_newer_semver("1.2.3", "1.2.2").unwrap());
+        assert!(is_newer_semver("2.0.0", "1.9.9").unwrap());
+        assert!(is_newer_semver("1.3.0", "1.2.9").unwrap());
+    }
+
+    #[test]
+    fn semver_equal_is_not_newer() {
+        assert!(!is_newer_semver("1.2.3", "1.2.3").unwrap());
+    }
+
+    #[test]
+    fn semver_older_is_not_newer() {
+        assert!(!is_newer_semver("1.2.2", "1.2.3").unwrap());
+    }
+
+    #[test]
+    fn semver_accepts_prerelease_suffix() {
+        assert!(is_newer_semver("1.2.4-beta", "1.2.3").unwrap());
+    }
+
+    #[test]
+    fn semver_rejects_two_components() {
+        assert!(is_newer_semver("1.2", "1.2.0").is_err());
+    }
+
+    #[test]
+    fn semver_rejects_four_components() {
+        assert!(is_newer_semver("1.2.3.4", "1.2.3").is_err());
+    }
+
+    #[test]
+    fn semver_rejects_non_numeric() {
+        assert!(is_newer_semver("a.b.c", "1.2.3").is_err());
+    }
+
+    #[test]
+    fn semver_rejects_empty() {
+        assert!(is_newer_semver("", "1.2.3").is_err());
     }
 }

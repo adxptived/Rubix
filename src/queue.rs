@@ -39,6 +39,7 @@ pub struct DownloadJob {
     pub actual_height: Option<u32>,
     pub format_id: Option<String>,
     pub cancel: JobCancellation,
+    pub output_path: Option<String>,
     #[allow(dead_code)]
     pub task_handle: Option<std::sync::Arc<tokio::task::JoinHandle<()>>>,
     /// Number of times this job has been retried after failure.
@@ -65,6 +66,7 @@ impl DownloadJob {
             actual_height: None,
             format_id: None,
             cancel: JobCancellation::new(),
+            output_path: None,
             task_handle: None,
             retry_count: 0,
             max_retries: 2, // Default: retry up to 2 times
@@ -177,6 +179,27 @@ pub struct ToolHealth {
     pub note: String,
     #[allow(dead_code)]
     pub bitness: crate::core::binaries::BinaryBitness,
+}
+
+impl Default for BinaryHealth {
+    fn default() -> Self {
+        Self {
+            yt_dlp: ToolHealth::default(),
+            ffmpeg: ToolHealth::default(),
+        }
+    }
+}
+
+impl Default for ToolHealth {
+    fn default() -> Self {
+        Self {
+            name: "",
+            path: None,
+            available: false,
+            note: String::from("checking…"),
+            bitness: crate::core::binaries::BinaryBitness::Unknown,
+        }
+    }
 }
 
 impl BinaryHealth {

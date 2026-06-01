@@ -72,7 +72,10 @@ pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
 
-    let output = cmd.output().await.context("failed to launch yt-dlp")?;
+    let output = tokio::time::timeout(Duration::from_secs(60), cmd.output())
+        .await
+        .context("yt-dlp timed out after 60 seconds")?
+        .context("failed to launch yt-dlp")?;
     if !output.status.success() {
         anyhow::bail!("yt-dlp error: {}", String::from_utf8_lossy(&output.stderr));
     }

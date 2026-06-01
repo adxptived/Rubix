@@ -16,15 +16,69 @@ static INITIAL_URL: OnceLock<String> = OnceLock::new();
 static INITIAL_OUTPUT_DIR: OnceLock<String> = OnceLock::new();
 
 fn main() {
-    // Initialize logging
-    let file_appender = tracing_appender::rolling::daily("logs", "yt-downloader.log");
-    let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
-    tracing_subscriber::fmt()
-        .with_writer(non_blocking)
-        .with_ansi(false)
-        .init();
+    // Single-instance protection: prevent two instances from fighting over WebView2.
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
 
-    tracing::info!("Starting YT Downloader on Dioxus");
+        extern "system" {
+            fn CreateMutexW(attrs: isize, initial_owner: i32, name: *const u16) -> isize;
+            fn GetLastError() -> u32;
+        }
+
+        let name: Vec<u16> = OsStr::new("RubixSingleInstanceMutex_v1")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+
+        unsafe {
+            let handle = CreateMutexW(0, 0, name.as_ptr());
+            if handle != 0 && GetLastError() == 183 {
+                // ERROR_ALREADY_EXISTS = 183 — another instance is running
+                eprintln!("Rubix is already running.");
+                std::process::exit(0);
+            }
+            // Handle stays alive until process exit (OS releases it).
+            let _ = handle;
+        }
+    }
+
+    // Resolve logs directory relative to the executable so context-menu
+    // launches don't pollute the user's current folder.
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_default();
+    let log_dir = exe_dir.join("logs");
+    let _ = std::fs::create_dir_all(&log_dir);
+    let file_appender = tracing_appender::rolling::daily(&log_dir, "yt-downloader.log");
+    let (non_blocking_file, _guard) = tracing_appender::non_blocking(file_appender);
+
+    #[cfg(debug_assertions)]
+    {
+        use tracing_subscriber::fmt::writer::MakeWriterExt;
+        let (non_blocking_stderr, _stderr_guard) = tracing_appender::non_blocking(std::io::stderr());
+        let combined = non_blocking_file.and(non_blocking_stderr);
+        tracing_subscriber::fmt()
+            .with_writer(combined)
+            .with_ansi(true)
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,dioxus_signals=warn")),
+            )
+            .init();
+    }
+
+    #[cfg(not(debug_assertions))]
+    {
+        tracing_subscriber::fmt()
+            .with_writer(non_blocking_file)
+            .with_ansi(false)
+            .init();
+    }
+
+    tracing::info!("Starting Rubix on Dioxus");
 
     // parse args for --from-context
     let args: Vec<String> = std::env::args().collect();
@@ -72,22 +126,73 @@ fn main() {
         </html>
     "#;
 
+    let icon = {
+        let bytes = include_bytes!("../assets/icon32.png");
+        let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .expect("failed to decode embedded icon");
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        dioxus::desktop::tao::window::Icon::from_rgba(rgba.into_raw(), w, h)
+            .expect("failed to create window icon")
+    };
+
     let config = dioxus::desktop::Config::new()
         .with_window(
             dioxus::desktop::WindowBuilder::new()
                 .with_title("Rubix")
                 .with_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 695.0))
-                .with_resizable(false),
+                .with_resizable(false)
+                .with_window_icon(Some(icon)),
         )
         .with_menu(None)
         .with_background_color((24, 26, 27, 255))
         .with_custom_index(custom_html.to_string());
 
-    dioxus::LaunchBuilder::desktop()
-        .with_cfg(config)
-        .launch(app);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        dioxus::LaunchBuilder::desktop()
+            .with_cfg(config)
+            .launch(app);
+    }));
 
-    std::process::exit(0);
+    if let Err(e) = result {
+        let msg = if let Some(s) = e.downcast_ref::<String>() {
+            s.as_str()
+        } else if let Some(s) = e.downcast_ref::<&str>() {
+            s
+        } else {
+            "Unknown error"
+        };
+
+        #[cfg(windows)]
+        {
+            use std::ffi::OsStr;
+            use std::os::windows::ffi::OsStrExt;
+            extern "system" {
+                fn MessageBoxW(
+                    hwnd: isize,
+                    text: *const u16,
+                    caption: *const u16,
+                    flags: u32,
+                ) -> i32;
+            }
+            let text: Vec<u16> = OsStr::new(&format!(
+                "Failed to initialize WebView2.\n\n{msg}\n\nMake sure Microsoft Edge WebView2 Runtime is installed."
+            ))
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+            let caption: Vec<u16> = OsStr::new("Rubix")
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            unsafe {
+                MessageBoxW(0, text.as_ptr(), caption.as_ptr(), 0x10);
+            }
+        }
+
+        eprintln!("Rubix fatal error: {msg}");
+        std::process::exit(1);
+    }
 }
 
 fn app() -> Element {

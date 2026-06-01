@@ -1,23 +1,14 @@
 /target
 /bin/*.exe
 /logs
-/ffmpeg_ext
 *.zip
 *.json
+.omg/
 .superpowers/
-_fix_*.py
-_patch*.py
-screen.png
-target-codex*/
-.codex-target*/
 .verify-target/
-yt-downloader/
+.codex-target*/
+target-codex*/
 
 # Test artifacts
 test_err.txt
 *.new.png
-
-# Stray media files
-*.jpg
-*.jpeg
-*.bmp
