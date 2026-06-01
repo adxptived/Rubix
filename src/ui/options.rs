@@ -51,6 +51,30 @@ impl Default for DownloadOptions {
     }
 }
 
+/// Pick a format that is actually valid for the requested mode when the
+/// user's current selection is not (e.g. they had `mp4` and switched to
+/// `AudioOnly` — the result would be a non-audio file).
+pub fn next_format_for_mode(current: &str, mode: DownloadMode) -> String {
+    const AUDIO_FORMATS: &[&str] = &["mp3", "m4a", "wav"];
+    const VIDEO_FORMATS: &[&str] = &["mp4", "mkv", "webm"];
+    match mode {
+        DownloadMode::AudioOnly => {
+            if AUDIO_FORMATS.contains(&current) {
+                current.to_string()
+            } else {
+                "mp3".to_string()
+            }
+        }
+        DownloadMode::VideoAndAudio | DownloadMode::VideoOnly => {
+            if VIDEO_FORMATS.contains(&current) {
+                current.to_string()
+            } else {
+                "mp4".to_string()
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,5 +95,19 @@ mod tests {
         assert!(opts.proxy.is_none());
         assert!(opts.download_sections.is_none());
         assert!(opts.playlist_items.is_empty());
+    }
+
+    #[test]
+    fn change_mode_resets_to_valid_format() {
+        // Audio mode: existing audio format is kept, video format becomes mp3.
+        assert_eq!(next_format_for_mode("mp3", DownloadMode::AudioOnly), "mp3");
+        assert_eq!(next_format_for_mode("m4a", DownloadMode::AudioOnly), "m4a");
+        assert_eq!(next_format_for_mode("mp4", DownloadMode::AudioOnly), "mp3");
+        assert_eq!(next_format_for_mode("webm", DownloadMode::AudioOnly), "mp3");
+        // Video modes: existing video format is kept, audio format becomes mp4.
+        assert_eq!(next_format_for_mode("mp4", DownloadMode::VideoAndAudio), "mp4");
+        assert_eq!(next_format_for_mode("mkv", DownloadMode::VideoAndAudio), "mkv");
+        assert_eq!(next_format_for_mode("mp3", DownloadMode::VideoAndAudio), "mp4");
+        assert_eq!(next_format_for_mode("mp3", DownloadMode::VideoOnly), "mp4");
     }
 }

@@ -425,17 +425,20 @@ fn audit_embed_thumbnail_audio_combination_unchecked() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG: `change_download_mode` in app.rs only changes `format` when
-// it is one of the audio formats. If the user has format="mp4" and
-// switches to AudioOnly, format stays "mp4", but the UI shows audio
+// BUG: `change_download_mode` in app.rs only changed `format` when
+// it was one of the audio formats. If the user had format="mp4" and
+// switched to AudioOnly, format stayed "mp4", but the UI showed audio
 // formats. Mismatch.
+// FIXED in audit-fix Task 2.10: `change_download_mode` now calls
+// `ui::options::next_format_for_mode`, which guarantees the format
+// is valid for the new mode.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_change_mode_resets_to_audio_format() {
     let src = std::fs::read_to_string("src/app.rs").unwrap();
     assert!(
-        src.contains("if opts.format != \"mp3\" && opts.format != \"m4a\" && opts.format != \"wav\""),
-        "change_download_mode preserves the existing format unless it's audio — this allows audio+mp4"
+        src.contains("next_format_for_mode"),
+        "change_download_mode should delegate to next_format_for_mode"
     );
 }
 

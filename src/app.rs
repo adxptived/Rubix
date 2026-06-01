@@ -384,18 +384,7 @@ fn retry_thumbnail_for_active(
 fn change_download_mode(mut options: Signal<DownloadOptions>, mode: DownloadMode) {
     let mut opts = options.write();
     opts.mode = mode.clone();
-    match mode {
-        DownloadMode::AudioOnly => {
-            if opts.format != "mp3" && opts.format != "m4a" && opts.format != "wav" {
-                opts.format = "mp3".to_string();
-            }
-        }
-        _ => {
-            if opts.format == "mp3" || opts.format == "m4a" || opts.format == "wav" {
-                opts.format = "mp4".to_string();
-            }
-        }
-    }
+    opts.format = crate::ui::options::next_format_for_mode(&opts.format, mode);
 }
 
 #[component]
