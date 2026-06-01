@@ -23,6 +23,7 @@ url = "2.5"
 toml = "0.8"
 sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
+clap = { version = "4.5", features = ["derive"] }
 
 [build-dependencies]
 winresource = "0.1"

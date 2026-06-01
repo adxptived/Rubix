@@ -9,41 +9,26 @@ mod ui;
 mod util;
 mod windows;
 
+use clap::Parser;
 use dioxus::prelude::*;
 use std::sync::OnceLock;
 
 static INITIAL_URL: OnceLock<String> = OnceLock::new();
 static INITIAL_OUTPUT_DIR: OnceLock<String> = OnceLock::new();
 
+/// Rubix — YouTube video/audio downloader.
+///
+/// `ignore_errors = true` lets clap coexist with Dioxus, which may inject
+/// its own command-line flags that we don't recognise.
+#[derive(Parser, Debug, Default)]
+#[command(author, version, about, ignore_errors = true)]
+struct Cli {
+    /// Directory supplied by the Windows Explorer "Download here" context-menu entry.
+    #[arg(long = "from-context", value_name = "DIRECTORY")]
+    from_context: Option<String>,
+}
+
 fn main() {
-    // Single-instance protection: prevent two instances from fighting over WebView2.
-    #[cfg(windows)]
-    {
-        use std::ffi::OsStr;
-        use std::os::windows::ffi::OsStrExt;
-
-        extern "system" {
-            fn CreateMutexW(attrs: isize, initial_owner: i32, name: *const u16) -> isize;
-            fn GetLastError() -> u32;
-        }
-
-        let name: Vec<u16> = OsStr::new("RubixSingleInstanceMutex_v1")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-
-        unsafe {
-            let handle = CreateMutexW(0, 0, name.as_ptr());
-            if handle != 0 && GetLastError() == 183 {
-                // ERROR_ALREADY_EXISTS = 183 — another instance is running
-                eprintln!("Rubix is already running.");
-                std::process::exit(0);
-            }
-            // Handle stays alive until process exit (OS releases it).
-            let _ = handle;
-        }
-    }
-
     // Resolve logs directory relative to the executable so context-menu
     // launches don't pollute the user's current folder.
     let exe_dir = std::env::current_exe()
@@ -80,13 +65,13 @@ fn main() {
 
     tracing::info!("Starting Rubix on Dioxus");
 
-    // parse args for --from-context
-    let args: Vec<String> = std::env::args().collect();
+    // Parse CLI arguments (clap ignores unknown flags from Dioxus).
+    let cli = Cli::parse();
     let mut initial_url = String::new();
     let mut output_dir = String::new();
 
-    if args.len() >= 3 && args[1] == "--from-context" {
-        output_dir = args[2].clone();
+    if let Some(ref dir) = cli.from_context {
+        output_dir = dir.clone();
         if let Some(clip) = clipboard::read_clipboard() {
             if clip.starts_with("http") {
                 initial_url = clip.trim().to_string();
