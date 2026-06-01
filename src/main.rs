@@ -4,6 +4,7 @@ mod app;
 mod clipboard;
 mod config;
 mod core;
+mod history;
 mod queue;
 mod ui;
 mod util;
