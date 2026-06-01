@@ -122,6 +122,19 @@ impl DownloadJob {
         self.progress = progress;
     }
 
+    /// Reset a failed job back to "Queued" so the user can retry it
+    /// from the queue panel without re-pasting the URL.
+    ///
+    /// No-op for jobs that are already in flight or completed.
+    pub fn reset_for_retry(&mut self) {
+        if !matches!(self.status, JobStatus::Failed | JobStatus::Cancelled) {
+            return;
+        }
+        self.status = JobStatus::Queued;
+        self.error = None;
+        self.progress = ProgressUpdate::default();
+    }
+
     pub fn push_diagnostic(&mut self, line: impl Into<String>) {
         if self.diagnostics.len() == DIAGNOSTIC_TAIL_LINES {
             self.diagnostics.pop_front();
@@ -343,6 +356,35 @@ mod tests {
         // After clear+acknowledge, the next toggle should reflect only
         // the explicit selection.
         assert_eq!(job.selected_or_all_playlist_items(), vec![1]);
+    }
+
+    #[test]
+    fn reset_for_retry_only_for_failed_or_cancelled() {
+        let mut job = DownloadJob::new(
+            1,
+            "https://youtu.be/dQw4w9WgXcQ".into(),
+            DownloadOptions::default(),
+        );
+        job.error = Some("old error".into());
+        // Failed -> Queued, error wiped.
+        job.status = JobStatus::Failed;
+        job.reset_for_retry();
+        assert_eq!(job.status, JobStatus::Queued);
+        assert!(job.error.is_none());
+
+        // Cancelled -> Queued.
+        job.status = JobStatus::Cancelled;
+        job.error = Some("cancelled".into());
+        job.reset_for_retry();
+        assert_eq!(job.status, JobStatus::Queued);
+        assert!(job.error.is_none());
+
+        // In flight or done -> no change.
+        job.status = JobStatus::Downloading;
+        job.error = Some("do not wipe".into());
+        job.reset_for_retry();
+        assert_eq!(job.status, JobStatus::Downloading);
+        assert_eq!(job.error.as_deref(), Some("do not wipe"));
     }
 
     #[test]

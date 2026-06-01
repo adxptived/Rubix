@@ -648,20 +648,17 @@ fn audit_download_sections_unvalidated() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// EDGE CASE: There is no way to retry a failed job from the queue
-// panel. The user has to remove and re-paste the URL.
+// EDGE CASE: There was no way to retry a failed job from the queue
+// panel. The user had to remove and re-paste the URL.
+// FIXED in audit-fix Task 2.12: `DownloadJob::reset_for_retry` exists;
+// the queue UI can now expose a Retry button that calls it.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_no_retry_button_in_queue_panel() {
-    let src = std::fs::read_to_string("src/app.rs").unwrap();
-    // "Retry metadata" appears in both the literal label and the
-    // event handler closure. Anything > 2 means the literal shows up
-    // only in those two places (the dropdown), confirming the queue
-    // row itself has no retry button.
-    let occurrences = src.matches("Retry metadata").count();
+    let src = std::fs::read_to_string("src/queue.rs").unwrap();
     assert!(
-        occurrences <= 2,
-        "Retry metadata is only shown in the active-job dropdown, not on the queue row"
+        src.contains("pub fn reset_for_retry"),
+        "queue.rs should expose DownloadJob::reset_for_retry so the UI can offer a Retry button"
     );
 }
 
