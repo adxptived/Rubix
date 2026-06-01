@@ -6,10 +6,14 @@ const DIRECTORY_BG_PATH: &str = r"Software\Classes\Directory\Background\shell\Ru
 /// Registry path used for the arbitrary-file right-click entry.
 const FILE_PATH: &str = r"Software\Classes\*\shell\Rubix";
 
+/// Legacy registry paths from before the rename to "Rubix".
+const LEGACY_DIRECTORY_BG_PATH: &str = r"Software\Classes\Directory\Background\shell\YTDownloader";
+const LEGACY_FILE_PATH: &str = r"Software\Classes\*\shell\YTDownloader";
+
 /// Build the command string the OS will launch for a context-menu click.
-fn build_command(exe: &str) -> String {
+fn build_command(exe: &str, shell_var: &str) -> String {
     let escaped = exe.replace('%', "%%");
-    format!("\"{}\" --from-context \"%V\"", escaped)
+    format!("\"{}\" --from-context \"{}\"", escaped, shell_var)
 }
 
 /// Register the context-menu entry for one specific registry path.
@@ -20,8 +24,9 @@ fn register_path(hkcu: &winreg::RegKey, path: &str) -> Result<()> {
 
     let exe_path = env::current_exe()?;
     let exe_path_str = exe_path.to_string_lossy();
-    key.set_value("Icon", &format!("{},1", exe_path_str.as_ref()))?;
-    let command = build_command(&exe_path_str);
+    key.set_value("Icon", &exe_path_str.as_ref())?;
+    let shell_var = if path == DIRECTORY_BG_PATH { "%V" } else { "%1" };
+    let command = build_command(&exe_path_str, shell_var);
 
     let command_path = format!(r"{}\command", path);
     let (cmd_key, _) = hkcu.create_subkey(&command_path)?;
@@ -33,9 +38,10 @@ pub fn register_context_menu() -> Result<()> {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    // Clean up legacy entries from before the rename
+    let _ = hkcu.delete_subkey_all(LEGACY_DIRECTORY_BG_PATH);
+    let _ = hkcu.delete_subkey_all(LEGACY_FILE_PATH);
     register_path(&hkcu, DIRECTORY_BG_PATH)?;
-    // Also register for arbitrary files so the user can drop a
-    // single .txt / .url / .webloc into the queue from Explorer.
     register_path(&hkcu, FILE_PATH)?;
     Ok(())
 }
@@ -51,10 +57,11 @@ pub fn unregister_context_menu() -> Result<()> {
     use winreg::RegKey;
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    // Clean both keys so a previous install does not leave a
-    // stale "Rubix" entry under arbitrary files.
     let _ = hkcu.delete_subkey_all(DIRECTORY_BG_PATH);
     let _ = hkcu.delete_subkey_all(FILE_PATH);
+    // Also remove legacy entries from before the rename
+    let _ = hkcu.delete_subkey_all(LEGACY_DIRECTORY_BG_PATH);
+    let _ = hkcu.delete_subkey_all(LEGACY_FILE_PATH);
     Ok(())
 }
 
@@ -83,8 +90,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_command_normal_path() {
-        let cmd = build_command(r"C:\Program Files\Rubix\yt-downloader.exe");
+    fn build_command_directory_uses_percent_v() {
+        let cmd = build_command(r"C:\Program Files\Rubix\yt-downloader.exe", "%V");
         assert_eq!(
             cmd,
             r#""C:\Program Files\Rubix\yt-downloader.exe" --from-context "%V""#
@@ -92,8 +99,17 @@ mod tests {
     }
 
     #[test]
+    fn build_command_file_uses_percent_1() {
+        let cmd = build_command(r"C:\Program Files\Rubix\yt-downloader.exe", "%1");
+        assert_eq!(
+            cmd,
+            r#""C:\Program Files\Rubix\yt-downloader.exe" --from-context "%1""#
+        );
+    }
+
+    #[test]
     fn build_command_escapes_percent() {
-        let cmd = build_command(r"C:\100%\app.exe");
+        let cmd = build_command(r"C:\100%\app.exe", "%V");
         assert_eq!(
             cmd,
             r#""C:\100%%\app.exe" --from-context "%V""#
@@ -102,20 +118,25 @@ mod tests {
     }
 
     #[test]
-    fn build_command_preserves_v_variable() {
-        let cmd = build_command("app.exe");
+    fn build_command_preserves_shell_variable() {
+        let cmd_dir = build_command("app.exe", "%V");
         assert!(
-            cmd.ends_with("\"%V\""),
-            "command must end with %V for shell expansion"
+            cmd_dir.ends_with("\"%V\""),
+            "directory command must end with %V"
+        );
+        let cmd_file = build_command("app.exe", "%1");
+        assert!(
+            cmd_file.ends_with("\"%1\""),
+            "file command must end with %1"
         );
     }
 
     #[test]
-    fn icon_registry_uses_resource_id_1() {
+    fn icon_registry_uses_exe_path() {
         let src = std::fs::read_to_string(file!()).unwrap();
         assert!(
-            src.contains(r#""{},1""#),
-            "Icon registry value must use resource ID 1 (winresource default)"
+            src.contains(r#"set_value("Icon", &exe_path_str.as_ref())"#),
+            "Icon registry value should be set to the exe path"
         );
     }
 }
