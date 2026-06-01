@@ -2,6 +2,7 @@
 
 mod app;
 mod clipboard;
+mod config;
 mod core;
 mod queue;
 mod ui;
