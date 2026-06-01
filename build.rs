@@ -8,7 +8,7 @@ fn main() {
         res.set("ProductVersion", env!("CARGO_PKG_VERSION"));
         res.set("LegalCopyright", "Copyright (c) 2026 Rubix Contributors");
         res.set("CompanyName", "Rubix");
-        res.set("OriginalFilename", "yt-downloader.exe");
+        res.set("OriginalFilename", "rubix.exe");
         res.set_manifest(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

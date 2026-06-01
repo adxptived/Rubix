@@ -83,10 +83,10 @@ fn is_newer_semver(latest: &str, current: &str) -> Result<bool> {
 /// (the process exits); any error is reported to the caller.
 pub async fn run_self_update(latest_version: &str) -> Result<()> {
     let download_url = format!(
-        "https://github.com/{GITHUB_REPO}/releases/download/v{latest_version}/yt-downloader.exe"
+        "https://github.com/{GITHUB_REPO}/releases/download/v{latest_version}/rubix.exe"
     );
     let checksum_url = format!(
-        "https://github.com/{GITHUB_REPO}/releases/download/v{latest_version}/yt-downloader.exe.sha256"
+        "https://github.com/{GITHUB_REPO}/releases/download/v{latest_version}/rubix.exe.sha256"
     );
 
     // Download the executable first

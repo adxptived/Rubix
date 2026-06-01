@@ -4003,6 +4003,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "rubix"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "base64",
+ "clap",
+ "dioxus",
+ "image",
+ "open",
+ "regex",
+ "reqwest",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml 0.8.2",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "url",
+ "winreg",
+ "winresource",
+]
+
+[[package]]
 name = "rustc-hash"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6180,33 +6207,6 @@ dependencies = [
  "quote",
  "syn 2.0.117",
  "synstructure",
-]
-
-[[package]]
-name = "yt-downloader"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arboard",
- "base64",
- "clap",
- "dioxus",
- "image",
- "open",
- "regex",
- "reqwest",
- "rfd",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "toml 0.8.2",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "url",
- "winreg",
- "winresource",
 ]
 
 [[package]]

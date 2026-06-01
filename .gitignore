@@ -1,14 +1,52 @@
+# Build artifacts
 /target
+target-*/
+
+# Binary dependencies (bundled separately)
 /bin/*.exe
+
+# Logs
 /logs
+*.log
+
+# Archives
 *.zip
-*.json
-.omg/
+*.tar.gz
+*.7z
+
+# Local tooling and plans
+.commandcode/
 .superpowers/
+.omg/
 .verify-target/
 .codex-target*/
-target-codex*/
+docs/
+
+# Agents and audit files
+agents.md
+AGENTS.md
+AUDIT.md
 
 # Test artifacts
 test_err.txt
+test_meta.json
 *.new.png
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary JSON files
+*.json
+
+# Backup files
+*.bak
+*.orig

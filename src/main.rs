@@ -37,7 +37,7 @@ fn main() {
         .unwrap_or_default();
     let log_dir = exe_dir.join("logs");
     let _ = std::fs::create_dir_all(&log_dir);
-    let file_appender = tracing_appender::rolling::daily(&log_dir, "yt-downloader.log");
+    let file_appender = tracing_appender::rolling::daily(&log_dir, "rubix.log");
     let (non_blocking_file, _guard) = tracing_appender::non_blocking(file_appender);
 
     #[cfg(debug_assertions)]

@@ -94,19 +94,19 @@ mod tests {
 
     #[test]
     fn build_command_directory_uses_percent_v() {
-        let cmd = build_command(r"C:\Program Files\Rubix\yt-downloader.exe", "%V");
+        let cmd = build_command(r"C:\Program Files\Rubix\rubix.exe", "%V");
         assert_eq!(
             cmd,
-            r#""C:\Program Files\Rubix\yt-downloader.exe" --from-context "%V""#
+            r#""C:\Program Files\Rubix\rubix.exe" --from-context "%V""#
         );
     }
 
     #[test]
     fn build_command_file_uses_percent_1() {
-        let cmd = build_command(r"C:\Program Files\Rubix\yt-downloader.exe", "%1");
+        let cmd = build_command(r"C:\Program Files\Rubix\rubix.exe", "%1");
         assert_eq!(
             cmd,
-            r#""C:\Program Files\Rubix\yt-downloader.exe" --from-context "%1""#
+            r#""C:\Program Files\Rubix\rubix.exe" --from-context "%1""#
         );
     }
 

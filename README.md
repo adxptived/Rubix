@@ -40,7 +40,7 @@ cargo build
 cargo build --release
 ```
 
-The compiled binary is at `target/release/yt-downloader.exe`. Place `yt-dlp.exe` and `ffmpeg.exe` in a `bin/` folder next to it.
+The compiled binary is at `target/release/rubix.exe`. Place `yt-dlp.exe` and `ffmpeg.exe` in a `bin/` folder next to it.
 
 ## Usage
 

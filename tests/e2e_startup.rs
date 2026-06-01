@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::Duration;
 
 fn launch_and_wait(seconds: u64) -> Option<std::process::ExitStatus> {
-    let exe = env!("CARGO_BIN_EXE_yt-downloader");
+    let exe = env!("CARGO_BIN_EXE_rubix");
 
     let mut child = Command::new(exe)
         .env("RUST_BACKTRACE", "1")
