@@ -66,6 +66,39 @@ pub fn parse_video_url(text: &str) -> Option<String> {
     extract_youtube_id(text)
 }
 
+/// Parse multi-line text into a list of unique, valid YouTube URLs.
+///
+/// Used for batch-paste and drag-and-drop: splits by newlines, trims each
+/// line, drops blanks and comment lines starting with `#`, deduplicates
+/// while preserving order, and returns at most `max_urls` results
+/// (default 50).
+pub fn parse_batch_input(text: &str, max_urls: Option<usize>) -> Vec<String> {
+    let limit = max_urls.unwrap_or(50);
+    let mut seen = std::collections::HashSet::new();
+    let mut urls = Vec::new();
+
+    for line in text.lines() {
+        if urls.len() >= limit {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        // Validate that this line contains a YouTube URL with an extractable ID
+        if extract_youtube_id(trimmed).is_some() {
+            // Deduplicate by video ID to catch duplicate URLs in different forms
+            if let Some(id) = extract_youtube_id(trimmed) {
+                if seen.insert(id) {
+                    urls.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+
+    urls
+}
+
 /// Returns true if the given text looks like a valid YouTube URL.
 pub fn is_valid_youtube_url(text: &str) -> bool {
     let Ok(url) = url::Url::parse(text.trim()) else {
@@ -113,6 +146,7 @@ pub fn watch_url(id: &str) -> String {
 /// Takes live values on every call so the result never goes stale.
 /// Prefers metadata's video id; falls back to extracting one from the
 /// URL; ultimately returns the raw URL if nothing else matches.
+#[allow(dead_code)]
 pub fn current_link_value(url: &str, video_id: Option<&str>) -> String {
     if let Some(id) = video_id {
         return watch_url(id);
@@ -336,6 +370,32 @@ mod tests {
             parse_video_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(),
             Some("dQw4w9WgXcQ")
         );
+    }
+
+    #[test]
+    fn parse_batch_input_dedups_and_drops_blanks() {
+        let urls = parse_batch_input(
+            "https://youtu.be/aaaaaaaaaaa\n\nhttps://youtu.be/aaaaaaaaaaa\n# comment\nhttps://www.youtube.com/watch?v=bbbbbbbbbbb",
+            None,
+        );
+        // Returns the original trimmed URLs, deduplicated by video ID
+        assert_eq!(
+            urls,
+            vec![
+                "https://youtu.be/aaaaaaaaaaa".to_string(),
+                "https://www.youtube.com/watch?v=bbbbbbbbbbb".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_batch_input_respects_limit() {
+        let text = (0..60)
+            .map(|i| format!("https://youtu.be/{:011}", i))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let urls = parse_batch_input(&text, Some(25));
+        assert_eq!(urls.len(), 25);
     }
 
     #[test]

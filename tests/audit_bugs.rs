@@ -224,6 +224,7 @@ fn parse_progress_line_for_test(line: &str) -> Option<TestProgress> {
 }
 
 #[derive(Debug)]
+#[allow(dead_code)]
 struct TestProgress {
     downloaded: u64,
     total: u64,

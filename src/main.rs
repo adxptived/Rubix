@@ -4,7 +4,7 @@ mod app;
 mod clipboard;
 mod config;
 mod core;
-mod history;
+// mod history; // Not currently used - download history feature is planned but not integrated
 mod queue;
 mod ui;
 mod util;

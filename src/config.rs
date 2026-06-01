@@ -57,6 +57,7 @@ impl AppConfig {
 
     /// Persist the current config. Failures are non-fatal — the
     /// caller is expected to log and continue.
+    #[allow(dead_code)]
     pub fn save(&self) -> std::io::Result<()> {
         let path = Self::config_path();
         if let Some(parent) = path.parent() {

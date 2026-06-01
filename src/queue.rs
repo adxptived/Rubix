@@ -39,6 +39,7 @@ pub struct DownloadJob {
     pub actual_height: Option<u32>,
     pub format_id: Option<String>,
     pub cancel: JobCancellation,
+    #[allow(dead_code)]
     pub task_handle: Option<std::sync::Arc<tokio::task::JoinHandle<()>>>,
 }
 

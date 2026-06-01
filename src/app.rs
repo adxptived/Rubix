@@ -341,20 +341,22 @@ fn queue_and_fetch_url(
     mut show_more_actions: Signal<bool>,
     options: Signal<DownloadOptions>,
 ) {
-    let urls: Vec<String> = url_val
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
-        .collect();
-    let urls = if urls.is_empty() { vec![url_val] } else { urls };
+    // Use parse_batch_input for proper URL validation, deduplication,
+    // and comment (#) handling. Falls back to treating the whole string
+    // as a single URL if no valid URLs are found.
+    let urls = util::parse_batch_input(&url_val, Some(50));
+    let urls = if urls.is_empty() {
+        // Fallback: maybe it's a single URL that parse_batch_input rejected
+        if util::parse_video_url(&url_val).is_some() {
+            vec![url_val.trim().to_string()]
+        } else {
+            vec![url_val] // Let downstream validation handle it
+        }
+    } else {
+        urls
+    };
 
     for candidate in urls {
-        if util::parse_video_url(&candidate).is_none() {
-            status.set(AppStatus::Error("Please enter a valid YouTube video link.".to_string()));
-            continue;
-        }
-
         let id = *next_job_id.read();
         next_job_id.set(id + 1);
         let mut job = DownloadJob::new(id, candidate.clone(), options.read().clone());
@@ -440,7 +442,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut thumbnail_base64 = use_signal(|| None::<String>);
     let mut thumbnail_bytes = use_signal(|| None::<Vec<u8>>);
     let mut thumb_saved_to = use_signal(|| None::<String>);
-    let mut thumb_save_error = use_signal(|| None::<String>);
+    let _thumb_save_error = use_signal(|| None::<String>);
     let mut show_playlist = use_signal(|| false);
     let mut options = use_signal(DownloadOptions::default);
     let mut show_settings = use_signal(|| false);
@@ -808,7 +810,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 &metadata.read(),
                 &options.read(),
                 thumb_saved_to,
-                thumb_save_error,
+                _thumb_save_error,
             );
         }
     };
