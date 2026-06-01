@@ -11,6 +11,34 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
+/// Per-job cancel token.
+///
+/// A small RAII wrapper around `Arc<AtomicBool>` so callers can give
+/// each job its own cancellation handle and check / set it without
+/// leaking references to a global flag.
+#[derive(Clone, Default)]
+pub struct JobCancellation {
+    flag: Arc<AtomicBool>,
+}
+
+impl JobCancellation {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Relaxed)
+    }
+
+    pub fn reset(&self) {
+        self.flag.store(false, Ordering::Relaxed);
+    }
+}
+
 /// How often the cancel flag is re-checked while waiting for yt-dlp output.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// Number of concurrent fragment downloads passed to yt-dlp (`-N`). Higher
@@ -486,5 +514,27 @@ mod tests {
         assert!(should_embed_thumbnail(&opts, None));
         opts.embed_thumbnail = false;
         assert!(!should_embed_thumbnail(&opts, None));
+    }
+
+    #[test]
+    fn job_cancellation_is_per_job() {
+        // Each job has its own token; cancelling one must not affect
+        // the other.
+        let a = JobCancellation::new();
+        let b = JobCancellation::new();
+        assert!(!a.is_cancelled());
+        assert!(!b.is_cancelled());
+
+        a.cancel();
+        assert!(a.is_cancelled());
+        assert!(!b.is_cancelled(), "per-job: b must stay untouched");
+
+        b.cancel();
+        assert!(a.is_cancelled());
+        assert!(b.is_cancelled());
+
+        a.reset();
+        assert!(!a.is_cancelled());
+        assert!(b.is_cancelled());
     }
 }
