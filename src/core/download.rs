@@ -346,12 +346,14 @@ pub(crate) fn build_command_args(
         args.push("--embed-thumbnail".into());
     }
 
-    // Subtitles.
+    // Subtitles — --embed-subs requires ffmpeg, --write-subs does not.
     if options.download_subtitles {
         let langs = options.subtitle_languages.trim();
+        args.push("--write-subs".into());
+        if has_ffmpeg {
+            args.push("--embed-subs".into());
+        }
         args.extend([
-            "--write-subs".into(),
-            "--embed-subs".into(),
             "--sub-langs".into(),
             (if langs.is_empty() { "all" } else { langs }).into(),
         ]);
@@ -410,7 +412,7 @@ pub(crate) fn build_command_args(
     }
 
     // Format / quality selection.
-    args.extend(format_selection_args(options));
+    args.extend(format_selection_args(options, has_ffmpeg));
 
     // URL is always the last argument.
     args.push(url.into());
@@ -462,26 +464,56 @@ fn video_selector(quality: &str) -> String {
 
 /// Return the format/quality arguments for yt-dlp based on the selected
 /// download mode. Pure function with no filesystem side-effects.
-pub(crate) fn format_selection_args(options: &DownloadOptions) -> Vec<String> {
+///
+/// `has_ffmpeg` controls whether merge/extraction flags are used.
+/// Without ffmpeg, yt-dlp cannot merge separate video+audio streams,
+/// so we fall back to a single-file format selector (`b`).
+pub(crate) fn format_selection_args(
+    options: &DownloadOptions,
+    has_ffmpeg: bool,
+) -> Vec<String> {
     let mut args = Vec::new();
     match options.mode {
         DownloadMode::VideoAndAudio => {
-            args.extend([
-                "-f".into(),
-                format!("{}+ba/b", video_selector(&options.video_quality)),
-                "--merge-output-format".into(),
-                options.format.clone(),
-            ]);
+            if has_ffmpeg {
+                args.extend([
+                    "-f".into(),
+                    format!("{}+ba/b", video_selector(&options.video_quality)),
+                    "--merge-output-format".into(),
+                    options.format.clone(),
+                ]);
+            } else {
+                // Без ffmpeg — один файл с видео+аудио (no merge needed)
+                let selector = if options.video_quality == "best" {
+                    "b".to_string()
+                } else if options.video_quality.chars().all(|c| c.is_ascii_digit())
+                    && !options.video_quality.is_empty()
+                {
+                    format!("b[height<={}]", options.video_quality)
+                } else {
+                    "b".to_string()
+                };
+                args.extend(["-f".into(), selector]);
+            }
         }
         DownloadMode::AudioOnly => {
-            args.extend(["-x".into(), "--audio-format".into(), options.format.clone()]);
-            if options.audio_quality != "best" {
-                args.extend(["--audio-quality".into(), options.audio_quality.clone()]);
+            if has_ffmpeg {
+                args.extend([
+                    "-x".into(),
+                    "--audio-format".into(),
+                    options.format.clone(),
+                ]);
+                if options.audio_quality != "best" {
+                    args.extend(["--audio-quality".into(), options.audio_quality.clone()]);
+                }
+            } else {
+                // Без ffmpeg — просто скачать лучший аудио поток
+                args.extend(["-f".into(), "ba".into()]);
             }
         }
         DownloadMode::VideoOnly => {
             args.extend(["-f".into(), video_selector(&options.video_quality)]);
-            if options.format != "mp4" {
+            if has_ffmpeg && options.format != "mp4" {
                 args.extend(["--recode-video".into(), options.format.clone()]);
             }
         }
@@ -1301,7 +1333,7 @@ mod tests {
             video_quality: "720".into(),
             ..Default::default()
         };
-        let args = format_selection_args(&opts);
+        let args = format_selection_args(&opts, true);
         assert!(has_flag(&args, "-f"));
         assert_eq!(flag_value(&args, "-f"), Some("bv*[height<=720]+ba/b"));
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mkv"));
@@ -1315,7 +1347,7 @@ mod tests {
             audio_quality: "best".into(),
             ..Default::default()
         };
-        let args = format_selection_args(&opts);
+        let args = format_selection_args(&opts, true);
         assert!(has_flag(&args, "-x"));
         assert_eq!(flag_value(&args, "--audio-format"), Some("wav"));
         assert!(!has_flag(&args, "--audio-quality"));
@@ -1329,7 +1361,7 @@ mod tests {
             video_quality: "best".into(),
             ..Default::default()
         };
-        let args = format_selection_args(&opts);
+        let args = format_selection_args(&opts, true);
         assert_eq!(flag_value(&args, "-f"), Some("bv*"));
         assert!(!has_flag(&args, "--recode-video"));
     }
