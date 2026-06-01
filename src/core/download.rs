@@ -80,13 +80,16 @@ struct YtDlpInfoJson {
 const KB: f64 = 1024.0;
 const MB: f64 = KB * 1024.0;
 const GB: f64 = MB * 1024.0;
+const TB: f64 = GB * 1024.0;
 
 fn format_bytes(bytes: u64) -> String {
     if bytes == 0 {
         return "Unknown size".to_string();
     }
     let b = bytes as f64;
-    if b >= GB {
+    if b >= TB {
+        format!("{:.2} TB", b / TB)
+    } else if b >= GB {
         format!("{:.2} GB", b / GB)
     } else if b >= MB {
         format!("{:.2} MB", b / MB)
@@ -419,6 +422,16 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(1536), "1.50 KB");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.00 MB");
+    }
+
+    #[test]
+    fn formats_bytes_gb_and_beyond() {
+        // ≥ 1 GB should be reported in GB, not MB.
+        let g = format_bytes((1.5 * GB) as u64);
+        assert!(g.ends_with(" GB"), "got {g}");
+        // ≥ 1 TB should be reported in TB.
+        let t = format_bytes((2.0 * TB) as u64);
+        assert!(t.ends_with(" TB"), "got {t}");
     }
 
     #[test]
