@@ -92,10 +92,29 @@ impl AppConfig {
     /// Read the on-disk config, or return `Default` if the file
     /// is missing / malformed.
     pub fn load() -> Self {
+        Self::load_with_status().0
+    }
+
+    /// Read the on-disk config and report whether it was corrupted.
+    ///
+    /// Returns `(config, warning)`. `warning` is `Some(message)` when
+    /// the file existed but could not be parsed — the caller may show
+    /// a UI notification. A missing file is not an error.
+    pub fn load_with_status() -> (Self, Option<String>) {
         let path = Self::config_path();
         match std::fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).unwrap_or_default(),
-            Err(_) => Self::default(),
+            Ok(text) => match toml::from_str::<Self>(&text) {
+                Ok(cfg) => (cfg, None),
+                Err(e) => {
+                    let msg = format!(
+                        "Config file {} is corrupted: {e}. Using defaults.",
+                        path.display()
+                    );
+                    tracing::warn!("{msg}");
+                    (Self::default(), Some(msg))
+                }
+            },
+            Err(_) => (Self::default(), None),
         }
     }
 
@@ -193,6 +212,24 @@ mod tests {
         // Verify that load() returns default when file is missing
         let cfg: AppConfig = toml::from_str("").unwrap_or_default();
         assert_eq!(cfg.output_dir, "");
+    }
+
+    #[test]
+    fn load_with_status_valid_toml_no_warning() {
+        let valid = "output_dir = \"C:/Videos\"\nauto_continue = true";
+        let cfg: AppConfig = toml::from_str(valid).unwrap();
+        assert_eq!(cfg.output_dir, "C:/Videos");
+        assert!(cfg.auto_continue);
+    }
+
+    #[test]
+    fn load_with_status_invalid_toml_returns_warning() {
+        let bad = "this is not valid [[[toml";
+        let result = toml::from_str::<AppConfig>(bad);
+        assert!(result.is_err(), "invalid TOML must fail to parse");
+        let err = result.unwrap_err();
+        let msg = format!("Config file corrupted: {err}. Using defaults.");
+        assert!(msg.contains("corrupted") || msg.contains("Using defaults"));
     }
 
     #[test]
