@@ -137,21 +137,32 @@ fn audit_thumbnail_first_leftover_tasks_run_to_completion() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG: `on_copy_diagnostics` builds the JS payload with
+// BUG: `on_copy_diagnostics` built the JS payload with
 // `serde_json::to_string(&text).unwrap_or_default()`. If serialization
-// fails the result is the empty string and the program calls
+// failed, the result was the empty string and the program called
 // `navigator.clipboard.writeText("")` — clearing the user's clipboard.
 // We pin the JSON-quoting contract for the helper.
+// FIXED in audit-fix Task 2.5: on serialization failure the call
+// short-circuits with a `tracing::error!` and does NOT touch the
+// clipboard. The `navigator.clipboard.writeText({})` call is now
+// `navigator.clipboard.writeText({encoded})` with the literal
+// interpolation so a regression is visible in `app.rs`.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_clipboard_copy_payload_uses_json_quoting() {
     let text = "Line 1\nLine \"quoted\"\tC:\\path";
     let encoded = serde_json::to_string(text).unwrap();
-    let script = format!("navigator.clipboard.writeText({});", encoded);
+    let script = format!("navigator.clipboard.writeText({encoded});");
     assert!(script.contains(r#"\n"#));
     assert!(script.contains(r#"\""#));
     assert!(script.contains(r#"\t"#));
     assert!(script.contains(r#"\\"#), "backslashes must be escaped");
+    // Regression pin: source must no longer use `unwrap_or_default()`.
+    let src = std::fs::read_to_string("src/app.rs").unwrap();
+    assert!(
+        !src.contains("serde_json::to_string(&text).unwrap_or_default()"),
+        "app.rs still falls back to an empty string — would clear the clipboard on failure"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────

@@ -821,7 +821,18 @@ fn current_link_value(url: &str, metadata: Option<&VideoMetadata>) -> String {
         else {
             return;
         };
-        let script = format!("navigator.clipboard.writeText({});", serde_json::to_string(&text).unwrap_or_default());
+        // JSON-encode the payload before handing it to the browser so
+        // newlines / quotes / backslashes survive the JS trip. If
+        // serialization somehow fails, fall back to a literal `null`
+        // rather than an empty string — writing an empty string to
+        // the user's clipboard would silently clear it.
+        let script = match serde_json::to_string(&text) {
+            Ok(encoded) => format!("navigator.clipboard.writeText({encoded});"),
+            Err(err) => {
+                tracing::error!(?err, "diagnostics copy: serde_json failed");
+                return;
+            }
+        };
         dioxus::document::eval(&script);
     };
 
