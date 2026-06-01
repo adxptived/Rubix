@@ -519,6 +519,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut active_job_id = use_signal(|| None::<u64>);
     let mut next_job_id = use_signal(|| 1_u64);
     let mut show_more_actions = use_signal(|| false);
+    let mut show_queue = use_signal(|| false);
     let mut show_advanced_settings = use_signal(|| false);
     let mut preset_name = use_signal(String::new);
     let mut binary_health = use_signal(BinaryHealth::default);
@@ -1247,11 +1248,16 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
 
                 if jobs.read().len() > 1 {
                     div {
-                        class: "queue-panel",
+                        class: if *show_queue.read() { "queue-panel" } else { "queue-panel collapsed" },
                         div {
                             class: "queue-title",
-                            span { "Queue & history" }
+                            onclick: move |_| {
+                                let current = *show_queue.peek();
+                                show_queue.set(!current);
+                            },
+                            span { class: "queue-title-text", "Queue & history" }
                             span { class: "queue-count", "{jobs.read().len()} items" }
+                            span { class: "queue-title-arrow", "▼" }
                         }
                         div {
                             class: "queue-list",
@@ -1260,6 +1266,16 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     let job_id = job.id;
                                     let is_active = *active_job_id.read() == Some(job_id);
                                     let status_text = format!("{:?}", job.status);
+                                    let status_class = match job.status {
+                                        JobStatus::Queued => "queued",
+                                        JobStatus::Fetching => "fetching",
+                                        JobStatus::Ready => "ready",
+                                        JobStatus::Downloading => "downloading",
+                                        JobStatus::Paused => "paused",
+                                        JobStatus::Done => "done",
+                                        JobStatus::Failed => "failed",
+                                        JobStatus::Cancelled => "cancelled",
+                                    };
                                     let title = job.metadata.as_ref().map(|m| util::clamp_title(&m.title, 36)).unwrap_or_else(|| util::clamp_title(&job.url, 36));
                                     let selected_count = job.selected_or_all_playlist_items().len();
                                     let playlist_count = job.playlist_count();
@@ -1296,12 +1312,11 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     });
                                                 }
                                             },
+                                            div { class: format!("queue-status-dot {}", status_class) }
                                             span { class: "queue-name", "{title}" }
-                                            span { class: "queue-status", "{status_text}" }
+                                            span { class: format!("queue-status-badge {}", status_class), "{status_text}" }
                                             if playlist_count > 0 {
                                                 span { class: "queue-count", "{selected_count}/{playlist_count}" }
-                                            } else {
-                                                span { class: "queue-count", "" }
                                             }
                                             if job.status == JobStatus::Failed || job.status == JobStatus::Cancelled {
                                                 button {
@@ -1921,7 +1936,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             button {
                                 class: "btn btn-danger btn-large",
                                 onclick: on_cancel_click,
-                                "Cancel"
+                                "✕ Cancel"
                             }
                             if let Some(job_id) = *active_job_id.read() {
                                 {

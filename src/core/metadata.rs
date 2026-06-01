@@ -65,7 +65,8 @@ pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
     ])
     .arg(url)
     .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
 
     #[cfg(windows)]
     {

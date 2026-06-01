@@ -326,7 +326,6 @@ pub(crate) fn build_command_args(
         "--buffer-size".into(),
         BUFFER_SIZE.into(),
         "--no-abort-on-error".into(),
-        "--no-warnings".into(),
         "--continue".into(),
     ]);
 
@@ -334,8 +333,8 @@ pub(crate) fn build_command_args(
     args.push("-o".into());
     args.push(output_template(options));
 
-    // Embed metadata.
-    if options.embed_metadata {
+    // Embed metadata — requires ffmpeg.
+    if options.embed_metadata && has_ffmpeg {
         args.push("--embed-metadata".into());
     }
 
@@ -499,9 +498,21 @@ pub(crate) fn format_selection_args(
     match options.mode {
         DownloadMode::VideoAndAudio => {
             if has_ffmpeg {
+                // Prefer mp4 video (H.264) + m4a audio (AAC) — these merge
+                // cleanly into mp4. Fallback to any video+audio, then to
+                // best single file.
+                let height = if options.video_quality == "best" {
+                    String::new()
+                } else if options.video_quality.chars().all(|c| c.is_ascii_digit())
+                    && !options.video_quality.is_empty()
+                {
+                    format!("[height<={}]", options.video_quality)
+                } else {
+                    String::new()
+                };
                 args.extend([
                     "-f".into(),
-                    format!("{}+ba/b", video_selector(&options.video_quality)),
+                    format!("bv*[ext=mp4]{height}+ba[ext=m4a]/bv*{height}+ba/b"),
                     "--merge-output-format".into(),
                     options.format.clone(),
                 ]);
@@ -984,7 +995,10 @@ mod tests {
         let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
 
         assert!(has_flag(&args, "-f"));
-        assert_eq!(flag_value(&args, "-f"), Some("bv*+ba/b"));
+        assert_eq!(
+            flag_value(&args, "-f"),
+            Some("bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b")
+        );
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mp4"));
     }
 
@@ -1066,7 +1080,7 @@ mod tests {
 
         assert_eq!(
             flag_value(&args, "-f"),
-            Some("bv*[height<=1080]+ba/b"),
+            Some("bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b"),
             "1080p quality must use height filter"
         );
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mp4"));
@@ -1465,7 +1479,10 @@ mod tests {
         );
         assert_eq!(flag_value(&args, "--playlist-items"), Some("1,2"));
         // Format
-        assert_eq!(flag_value(&args, "-f"), Some("bv*[height<=1080]+ba/b"));
+        assert_eq!(
+            flag_value(&args, "-f"),
+            Some("bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b")
+        );
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mkv"));
         // URL last
         assert_eq!(

@@ -35,11 +35,18 @@ pub async fn check_for_updates() -> Result<Option<String>> {
     }
 
     let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
-    let release: GithubRelease = http_client()?
+    let response = http_client()?
         .get(&url)
         .send()
         .await
-        .context("release request failed")?
+        .context("release request failed")?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        anyhow::bail!("Repository not found or no releases yet");
+    }
+
+    let release: GithubRelease = response
         .error_for_status()
         .context("GitHub returned an error status")?
         .json()
