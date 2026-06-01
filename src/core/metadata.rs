@@ -49,7 +49,9 @@ pub struct VideoMetadata {
 /// Uses `--flat-playlist` for speed (no per-entry network calls) plus a short
 /// socket timeout so a stalled connection can't hang the UI indefinitely.
 pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
-    let mut cmd = Command::new(crate::core::binaries::yt_dlp());
+    let yt_dlp_path = crate::core::binaries::yt_dlp()
+        .context("yt-dlp not found — please update binaries in Settings")?;
+    let mut cmd = Command::new(yt_dlp_path);
     cmd.args([
         "--dump-single-json",
         "--flat-playlist",

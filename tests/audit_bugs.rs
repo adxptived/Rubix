@@ -347,8 +347,8 @@ fn audit_self_update_batch_lacks_retry() {
 fn audit_output_template_uses_forward_slash() {
     let src = std::fs::read_to_string("src/core/download.rs").unwrap();
     assert!(
-        src.contains("format!(\"{}/{}\", options.output_dir, template)"),
-        "output_template hard-codes a forward slash"
+        src.contains("format!(\"{dir}/{template}\")"),
+        "output_template should join dir and template with a forward slash"
     );
 }
 

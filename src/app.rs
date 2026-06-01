@@ -249,40 +249,57 @@ fn begin_job_download(
     );
 }
 
-/// Start next queued downloads if we have available slots
+/// Start next queued downloads if we have available slots.
+///
+/// The count of in-flight downloads and the transition of the next
+/// job to `Downloading` happen within a single write lock so concurrent
+/// callers cannot both see a free slot and overshoot the limit.
 fn start_next_if_available(
-    jobs: Signal<Vec<DownloadJob>>,
+    mut jobs: Signal<Vec<DownloadJob>>,
     tx: mpsc::Sender<AppMessage>,
-    status: Signal<AppStatus>,
-    download: Signal<DownloadState>,
+    mut status: Signal<AppStatus>,
+    mut download: Signal<DownloadState>,
 ) {
     let max_concurrent = crate::config::AppConfig::load().max_concurrent_downloads;
-    
-    // Count currently downloading jobs
-    let currently_downloading = jobs.read().iter()
-        .filter(|job| job.status == crate::queue::JobStatus::Downloading)
-        .count();
-    
-    // Start new jobs if we have slots
-    let mut started = 0;
+    let auto = crate::config::AppConfig::load().auto_continue;
+
     loop {
-        if currently_downloading + started >= max_concurrent {
-            break;
-        }
-        
-        let next_job_id = {
-            let read = jobs.read();
-            let auto = crate::config::AppConfig::load().auto_continue;
-            crate::queue::next_queued_job(&read, auto)
-        };
-        
-        match next_job_id {
-            Some(job_id) => {
-                begin_job_download(job_id, jobs, tx.clone(), status, download);
-                started += 1;
+        // Atomically: check capacity, find next job, flip it to Downloading.
+        let next = {
+            let mut w = jobs.write();
+            let currently_downloading = w
+                .iter()
+                .filter(|job| job.status == crate::queue::JobStatus::Downloading)
+                .count();
+            if currently_downloading >= max_concurrent {
+                break;
             }
-            None => break,
-        }
+            let next_id = crate::queue::next_queued_job(&w, auto);
+            if let Some(id) = next_id {
+                if let Some(job) = w.iter_mut().find(|j| j.id == id) {
+                    job.status = JobStatus::Downloading;
+                    job.error = None;
+                    Some((id, job.url.clone(), job.options_for_download(), job.cancel.clone()))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+
+        let Some((job_id, job_url, job_options, job_cancel)) = next else {
+            break;
+        };
+        start_download_task(
+            job_id,
+            job_url,
+            job_options,
+            tx.clone(),
+            job_cancel,
+            &mut status,
+            &mut download,
+        );
     }
 }
 
@@ -455,6 +472,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let next_job_id = use_signal(|| 1_u64);
     let mut show_more_actions = use_signal(|| false);
     let mut show_advanced_settings = use_signal(|| false);
+    let mut preset_name = use_signal(String::new);
     let mut binary_health = use_signal(BinaryHealth::check);
     let mut registered = use_signal(|| {
         #[cfg(windows)]
@@ -683,7 +701,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     // Spawn a short delay before retrying (gives network time to recover)
                                     spawn(async move {
                                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                                        let _ = tx_retry.send(AppMessage::RetryJob(job_id));
+                                        let _ = tx_retry.send(AppMessage::RetryJob(job_id)).await;
                                     });
                                 } else {
                                     job.status = if is_cancelled { JobStatus::Cancelled } else { JobStatus::Failed };
@@ -697,8 +715,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             if let Some(job) = jobs.write().iter_mut().find(|j| j.id == job_id) {
                                 job.reset_for_retry();
                             }
-                            begin_job_download(job_id, jobs, tx.clone(), status, download);
-                            // Try to start more jobs if we have slots
+                            // Route through the gated scheduler so retries
+                            // respect max_concurrent_downloads.
                             start_next_if_available(jobs, tx.clone(), status, download);
                         }
                         AppMessage::AppUpdateChecked(res) => {
@@ -1128,7 +1146,10 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     title: "Retry download",
                                                     onclick: move |evt: MouseEvent| {
                                                         evt.stop_propagation();
-                                                        let _ = tx_for_retry.send(AppMessage::RetryJob(job_id));
+                                                        let tx_retry = tx_for_retry.clone();
+                                                        spawn(async move {
+                                                            let _ = tx_retry.send(AppMessage::RetryJob(job_id)).await;
+                                                        });
                                                     },
                                                     "↻"
                                                 }
@@ -1247,7 +1268,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     },
                     AppStatus::Ready => {
                         let meta_ref = metadata.read();
-                        let meta = meta_ref.as_ref().unwrap();
+                        if let Some(meta) = meta_ref.as_ref() {
                         let is_playlist = meta.entries.as_ref().is_some_and(|e| !e.is_empty());
                         let count = meta.entries.as_ref().map(|e| e.len()).unwrap_or(0);
                         
@@ -1672,6 +1693,18 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 }
                             }
                         }
+                        } else {
+                            rsx! {
+                                div {
+                                    class: "card downloading-state",
+                                    div {
+                                        class: "progress-header",
+                                        div { class: "spinner" }
+                                        div { class: "progress-title", "Preparing…" }
+                                    }
+                                }
+                            }
+                        }
                     },
                     AppStatus::Downloading => {
                         let d = download.read().clone();
@@ -1961,20 +1994,25 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         input {
                                             class: "settings-input preset-name-input",
                                             placeholder: "Preset name...",
-                                            oninput: move |_evt| {
-                                                // Store in a signal - we'll use this when save is clicked
+                                            value: "{preset_name.read().clone()}",
+                                            oninput: move |evt| {
+                                                preset_name.set(evt.value());
                                             },
                                         }
                                         button {
                                             class: "btn btn-small",
                                             onclick: move |_| {
-                                                // Save current options as a preset
-                                                // For simplicity, use a timestamp-based name
                                                 let opts = options.read().clone();
                                                 let mut cfg = crate::config::AppConfig::load();
-                                                let name = format!("Preset {}", cfg.format_presets.len() + 1);
+                                                let typed = preset_name.read().trim().to_string();
+                                                let name = if typed.is_empty() {
+                                                    format!("Preset {}", cfg.format_presets.len() + 1)
+                                                } else {
+                                                    typed
+                                                };
                                                 cfg.save_preset(name, &opts);
                                                 let _ = cfg.save();
+                                                preset_name.set(String::new());
                                             },
                                             "💾 Save as preset"
                                         }

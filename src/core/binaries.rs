@@ -22,15 +22,13 @@ pub fn bin_dir() -> PathBuf {
     std::env::temp_dir().join("rubix").join("bin")
 }
 
-/// Path/name to invoke yt-dlp with: the bundled binary if present, otherwise
-/// rely on `yt-dlp` being on PATH.
-pub fn yt_dlp() -> String {
+/// Path to the bundled yt-dlp binary. Returns `None` if the binary
+/// is not present — the caller must handle this (e.g. prompt the
+/// user to run the "update yt-dlp" action) rather than falling back
+/// to a PATH lookup, which is a hijack vector on Windows.
+pub fn yt_dlp() -> Option<PathBuf> {
     let bundled = bin_dir().join("yt-dlp.exe");
-    if bundled.exists() {
-        bundled.to_string_lossy().into_owned()
-    } else {
-        "yt-dlp".to_string()
-    }
+    bundled.exists().then_some(bundled)
 }
 
 /// Bundled ffmpeg path, if it exists.
@@ -67,9 +65,13 @@ mod tests {
     }
 
     #[test]
-    fn yt_dlp_returns_a_string() {
-        let path = yt_dlp();
-        assert!(!path.is_empty());
+    fn yt_dlp_returns_path_or_none() {
+        // May be None if the binary isn't bundled (test env), but
+        // must never fall back to a bare PATH name.
+        match yt_dlp() {
+            Some(p) => assert!(p.to_string_lossy().ends_with("yt-dlp.exe")),
+            None => {} // expected when binary not present
+        }
     }
 }
 

@@ -127,6 +127,10 @@ fn format_eta(eta: f64) -> String {
 }
 
 /// Build the yt-dlp output template, ensuring it always ends with `.%(ext)s`.
+///
+/// Rejects path traversal in both `output_dir` and `filename_template`
+/// so yt-dlp cannot be tricked into writing files outside the intended
+/// directory (e.g. via `../../etc` or absolute paths in the template).
 fn output_template(options: &DownloadOptions) -> String {
     let template = if options.filename_template.is_empty() {
         "%(title)s.%(ext)s".to_string()
@@ -138,7 +142,115 @@ fn output_template(options: &DownloadOptions) -> String {
     } else {
         format!("{}.%(ext)s", template.trim_end_matches('.'))
     };
-    format!("{}/{}", options.output_dir, template)
+
+    // Reject traversal in the template's literal portion (the part
+    // that isn't a yt-dlp format specifier). Strip specifiers first,
+    // then check what remains for path traversal components.
+    let literal = strip_format_specifiers(&template);
+    if contains_traversal(&literal) {
+        tracing::warn!(
+            template = %template,
+            "rejecting filename_template with path traversal"
+        );
+        return format!("{}/sanitized.%(ext)s", sanitize_output_dir(&options.output_dir));
+    }
+
+    let dir = sanitize_output_dir(&options.output_dir);
+    format!("{dir}/{template}")
+}
+
+/// Strip yt-dlp `%(name)s` / `%(name)0Nd` style specifiers so the
+/// remaining literal text can be checked for traversal.
+fn strip_format_specifiers(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '%' && chars.peek() == Some(&'(') {
+            // Skip until closing ')' + format char
+            chars.next(); // consume '('
+            while let Some(&nc) = chars.peek() {
+                chars.next();
+                if nc == ')' {
+                    // Skip format specifier chars (e.g. 's', 'd', '05d')
+                    while let Some(&fc) = chars.peek() {
+                        if fc.is_ascii_alphanumeric() {
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Check whether a path string contains directory traversal components.
+fn contains_traversal(s: &str) -> bool {
+    let normalized = s.replace('\\', "/");
+    normalized.split('/').any(|component| component == "..")
+}
+
+/// Sanitize the output directory: remove traversal components and
+/// ensure it resolves to a safe path.
+fn sanitize_output_dir(dir: &str) -> String {
+    if dir.is_empty() {
+        return ".".to_string();
+    }
+    // Reject traversal in the directory itself.
+    if contains_traversal(dir) {
+        tracing::warn!(dir = %dir, "output_dir contains traversal, falling back to current dir");
+        return ".".to_string();
+    }
+    dir.to_string()
+}
+
+/// Validate a yt-dlp `--limit-rate` value. Accepts digits optionally
+/// followed by a K/M/G suffix (e.g. "100K", "1.5M", "500"). Rejects
+/// anything that could be interpreted as extra arguments.
+fn is_valid_limit_rate(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    let suffix_start = if bytes.last() == Some(&b'K')
+        || bytes.last() == Some(&b'M')
+        || bytes.last() == Some(&b'G')
+    {
+        s.len() - 1
+    } else {
+        s.len()
+    };
+    let num_part = &s[..suffix_start];
+    if num_part.is_empty() {
+        return false;
+    }
+    // Allow digits with at most one decimal point.
+    let mut has_dot = false;
+    num_part.chars().all(|c| {
+        if c == '.' {
+            if has_dot {
+                return false;
+            }
+            has_dot = true;
+            true
+        } else {
+            c.is_ascii_digit()
+        }
+    })
+}
+
+/// Validate a proxy URL. Only http, https, and socks5 schemes are
+/// accepted, and the URL must parse successfully.
+fn is_valid_proxy(s: &str) -> bool {
+    let Ok(url) = url::Url::parse(s) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h")
 }
 
 pub fn playlist_items_arg(items: &[usize]) -> Option<String> {
@@ -173,8 +285,13 @@ pub fn should_embed_thumbnail(
 }
 
 /// Build the yt-dlp command with all selected options applied.
-fn build_command(url: &str, options: &DownloadOptions) -> Command {
-    let mut cmd = Command::new(binaries::yt_dlp());
+///
+/// Returns `None` if the bundled yt-dlp binary is not found — the
+/// caller must report this to the user rather than silently falling
+/// back to a PATH lookup.
+fn build_command(url: &str, options: &DownloadOptions) -> Option<Command> {
+    let yt_dlp_path = binaries::yt_dlp()?;
+    let mut cmd = Command::new(yt_dlp_path);
 
     cmd.args([
         "--newline",
@@ -216,7 +333,13 @@ fn build_command(url: &str, options: &DownloadOptions) -> Command {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        cmd.arg("--limit-rate").arg(rate);
+        // yt-dlp accepts patterns like "100K", "1.5M", "500". Validate
+        // to prevent argument injection via crafted rate strings.
+        if is_valid_limit_rate(rate) {
+            cmd.arg("--limit-rate").arg(rate);
+        } else {
+            tracing::warn!(rate = %rate, "rejecting invalid limit_rate");
+        }
     }
     if let Some(proxy) = options
         .proxy
@@ -224,7 +347,13 @@ fn build_command(url: &str, options: &DownloadOptions) -> Command {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        cmd.arg("--proxy").arg(proxy);
+        // Only allow well-formed proxy URLs with known schemes to
+        // prevent argument injection and unexpected network redirects.
+        if is_valid_proxy(proxy) {
+            cmd.arg("--proxy").arg(proxy);
+        } else {
+            tracing::warn!(proxy = %proxy, "rejecting invalid proxy URL");
+        }
     }
     if let Some(sec) = options
         .download_sections
@@ -260,15 +389,22 @@ fn build_command(url: &str, options: &DownloadOptions) -> Command {
     {
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    cmd
+    Some(cmd)
 }
 
 /// A video format selector that respects the requested max height.
+///
+/// `quality` must be either `"best"` or a numeric height value (e.g.
+/// `"1080"`). Non-numeric values are rejected with a warning and fall
+/// back to `"best"` to prevent format-selector injection into yt-dlp.
 fn video_selector(quality: &str) -> String {
     if quality == "best" {
         "bv*".to_string()
-    } else {
+    } else if quality.chars().all(|c| c.is_ascii_digit()) && !quality.is_empty() {
         format!("bv*[height<={quality}]")
+    } else {
+        tracing::warn!(quality = %quality, "non-numeric video_quality, falling back to best");
+        "bv*".to_string()
     }
 }
 
@@ -363,6 +499,7 @@ pub async fn start_download(
     cancel: &JobCancellation,
 ) -> Result<()> {
     let mut child = build_command(&url, &options)
+        .context("yt-dlp not found — please update binaries in Settings")?
         .spawn()
         .context("failed to launch yt-dlp")?;
     let stdout = child.stdout.take().context("no stdout from yt-dlp")?;
@@ -463,6 +600,10 @@ mod tests {
     fn video_selector_respects_quality() {
         assert_eq!(video_selector("best"), "bv*");
         assert_eq!(video_selector("1080"), "bv*[height<=1080]");
+        // Non-numeric quality must fall back to "best" to prevent injection.
+        assert_eq!(video_selector("1080;--abort"), "bv*");
+        assert_eq!(video_selector(""), "bv*");
+        assert_eq!(video_selector("abc"), "bv*");
     }
 
     #[test]
@@ -565,5 +706,79 @@ mod tests {
         a.reset();
         assert!(!a.is_cancelled());
         assert!(b.is_cancelled());
+    }
+
+    #[test]
+    fn contains_traversal_detects_dotdot() {
+        assert!(contains_traversal("../../etc"));
+        assert!(contains_traversal("..\\..\\etc"));
+        assert!(contains_traversal("foo/../../bar"));
+        assert!(!contains_traversal("C:/Videos"));
+        assert!(!contains_traversal("/home/user/Videos"));
+        assert!(!contains_traversal("relative/path"));
+    }
+
+    #[test]
+    fn sanitize_output_dir_rejects_traversal() {
+        assert_eq!(sanitize_output_dir("../../etc"), ".");
+        assert_eq!(sanitize_output_dir(".."), ".");
+        assert_eq!(sanitize_output_dir(""), ".");
+        assert_eq!(sanitize_output_dir("C:/Videos"), "C:/Videos");
+        assert_eq!(sanitize_output_dir("/home/user"), "/home/user");
+    }
+
+    #[test]
+    fn strip_format_specifiers_removes_ytdlp_tokens() {
+        assert_eq!(strip_format_specifiers("%(title)s.%(ext)s"), ".");
+        assert_eq!(strip_format_specifiers("hello_%(id)s_world"), "hello__world");
+        assert_eq!(strip_format_specifiers("plain"), "plain");
+    }
+
+    #[test]
+    fn output_template_rejects_traversal_in_template() {
+        let o = DownloadOptions {
+            output_dir: "C:/out".into(),
+            filename_template: "../../etc/passwd".into(),
+            ..Default::default()
+        };
+        let result = output_template(&o);
+        assert!(!result.contains("../../"), "traversal must be stripped: {result}");
+        assert!(result.starts_with("C:/out/"), "output_dir preserved: {result}");
+    }
+
+    #[test]
+    fn output_template_rejects_traversal_in_dir() {
+        let o = DownloadOptions {
+            output_dir: "../../etc".into(),
+            filename_template: "%(title)s".into(),
+            ..Default::default()
+        };
+        let result = output_template(&o);
+        assert!(!result.contains("../../"), "traversal must be stripped: {result}");
+    }
+
+    #[test]
+    fn limit_rate_validation() {
+        assert!(is_valid_limit_rate("100K"));
+        assert!(is_valid_limit_rate("1.5M"));
+        assert!(is_valid_limit_rate("500"));
+        assert!(is_valid_limit_rate("10G"));
+        assert!(!is_valid_limit_rate(""));
+        assert!(!is_valid_limit_rate("K"));
+        assert!(!is_valid_limit_rate("--flag"));
+        assert!(!is_valid_limit_rate("100K --extra"));
+        assert!(!is_valid_limit_rate("1.2.3M"));
+    }
+
+    #[test]
+    fn proxy_validation() {
+        assert!(is_valid_proxy("http://proxy.example.com:8080"));
+        assert!(is_valid_proxy("https://proxy.example.com"));
+        assert!(is_valid_proxy("socks5://localhost:1080"));
+        assert!(is_valid_proxy("socks5h://proxy:1080"));
+        assert!(!is_valid_proxy(""));
+        assert!(!is_valid_proxy("not a url"));
+        assert!(!is_valid_proxy("ftp://proxy.example.com"));
+        assert!(!is_valid_proxy("--flag"));
     }
 }

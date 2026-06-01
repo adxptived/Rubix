@@ -1,9 +1,11 @@
 //! Helpers for the live "preview" pane in the UI.
+#[allow(dead_code)]
 pub fn data_url_for_thumbnail(base64: &str) -> Option<String> {
     let trimmed = base64.trim();
     if trimmed.is_empty() { return None; }
     Some(format!("data:image/jpeg;base64,{trimmed}"))
 }
+#[allow(dead_code)]
 pub fn is_remote_url(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }

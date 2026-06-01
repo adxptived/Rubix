@@ -12,3 +12,12 @@ target-codex*/
 .codex-target*/
 .verify-target/
 yt-downloader/
+
+# Test artifacts
+test_err.txt
+*.new.png
+
+# Stray media files
+*.jpg
+*.jpeg
+*.bmp

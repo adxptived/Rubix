@@ -98,33 +98,39 @@ pub async fn run_self_update(latest_version: &str) -> Result<()> {
         .await
         .context("failed to read downloaded bytes")?;
 
-    // Verify SHA256 checksum if available (non-fatal if checksum file missing)
-    if let Ok(response) = http_client()?
+    // Verify SHA256 checksum — mandatory. If the checksum cannot be
+    // fetched or the hash doesn't match, abort the update. The SHA256
+    // file is the only integrity control (no code signing), so failing
+    // open would allow a MITM to serve a malicious binary.
+    let checksum_text = http_client()?
         .get(&checksum_url)
         .send()
         .await
-    {
-        if let Ok(checksum_text) = response.text().await {
-            let expected = checksum_text.split_whitespace().next()
-                .context("empty checksum file")?
-                .to_ascii_lowercase();
-            
-            use sha2::{Sha256, Digest};
-            let mut hasher = Sha256::new();
-            hasher.update(&bytes);
-            let actual = format!("{:x}", hasher.finalize());
-            
-            anyhow::ensure!(
-                actual == expected,
-                "checksum mismatch: expected {}, got {}",
-                expected,
-                actual
-            );
-            tracing::info!("checksum verified for v{}", latest_version);
-        }
-    } else {
-        tracing::warn!("could not fetch checksum for v{}, skipping verification", latest_version);
-    }
+        .context("checksum request failed")?
+        .error_for_status()
+        .context("checksum fetch returned an error status")?
+        .text()
+        .await
+        .context("failed to read checksum response")?;
+
+    let expected = checksum_text
+        .split_whitespace()
+        .next()
+        .context("empty checksum file")?
+        .to_ascii_lowercase();
+
+    use sha2::{Sha256, Digest};
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let actual = format!("{:x}", hasher.finalize());
+
+    anyhow::ensure!(
+        actual == expected,
+        "checksum mismatch: expected {}, got {}",
+        expected,
+        actual
+    );
+    tracing::info!("checksum verified for v{}", latest_version);
 
     let current_exe = std::env::current_exe().context("cannot locate current exe")?;
     let new_exe = current_exe.with_extension("new");
