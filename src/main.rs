@@ -126,7 +126,8 @@ fn main() {
             dioxus::desktop::WindowBuilder::new()
                 .with_title("Rubix")
                 .with_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 695.0))
-                .with_resizable(false)
+                .with_min_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(400.0, 500.0))
+                .with_resizable(true)
                 .with_window_icon(Some(icon)),
         )
         .with_menu(None)
