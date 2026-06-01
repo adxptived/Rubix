@@ -4,6 +4,14 @@
 //! and exercise the rest of the codebase by reading source files /
 //! inspecting compile output. Anything that fails here is a TODO for
 //! the dev.
+//!
+//! Two flavours of test live here:
+//!   1. "Grep-pinned" tests — they read source and assert the *bug* is
+//!      still present. Each is annotated with `// AUDIT: …` and should
+//!      be DELETED in the task that fixes the underlying bug (it is
+//!      converted to a behavior test in `src/...` or `tests/e2e_logic.rs`).
+//!   2. "Behavior" tests — these are real unit tests that pin the
+//!      correct API. They should keep passing as bugs are fixed.
 
 #[path = "../src/util.rs"]
 mod util;
