@@ -3,25 +3,23 @@
 use std::path::PathBuf;
 
 /// `<exe_dir>/bin` — where the bundled tools live.
+///
+/// Resolution order:
+///   1. `<exe_dir>/bin` if it exists (production layout)
+///   2. `<exe_dir>/bin` even if it does not exist (preserves the
+///      contract that this path is independent of the current working
+///      directory — the previous CWD-relative fallback was a bug)
 pub fn bin_dir() -> PathBuf {
-    // 1. Production: check bin/ folder next to the executable
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            let p = parent.join("bin");
-            if p.exists() {
-                return p;
-            }
+            return parent.join("bin");
         }
     }
-    // 2. Development: check bin/ folder in current working directory
-    if let Ok(cwd) = std::env::current_dir() {
-        let p = cwd.join("bin");
-        if p.exists() {
-            return p;
-        }
-    }
-    // 3. Fallback to relative "bin"
-    PathBuf::from("bin")
+    // `current_exe` only fails on platforms without procfs; this is
+    // extremely unlikely for a desktop app, but keep a last-ditch
+    // absolute path under the system temp dir instead of a CWD-relative
+    // one, so the result never depends on the working directory.
+    std::env::temp_dir().join("rubix").join("bin")
 }
 
 /// Path/name to invoke yt-dlp with: the bundled binary if present, otherwise
@@ -50,6 +48,22 @@ mod tests {
         let dir = bin_dir();
         // Since tests can run in various envs, we just assert it returns *some* PathBuf ending in "bin"
         assert!(dir.to_string_lossy().ends_with("bin"));
+    }
+
+    #[test]
+    fn bin_dir_does_not_depend_on_cwd() {
+        // Swap the working directory to a temp dir and re-evaluate;
+        // the result must NOT change because of it.
+        let original_cwd = std::env::current_dir().unwrap();
+        let alt = std::env::temp_dir();
+        let _ = std::env::set_current_dir(&alt);
+        let after = bin_dir();
+        let _ = std::env::set_current_dir(&original_cwd);
+        let before = bin_dir();
+        assert_eq!(
+            before, after,
+            "bin_dir must not depend on the current working directory"
+        );
     }
 
     #[test]

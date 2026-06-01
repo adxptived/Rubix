@@ -531,14 +531,17 @@ fn audit_self_update_exit_state_leaks() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG: `bin_dir` has a relative "bin" fallback that depends on CWD.
+// BUG: `bin_dir` had a relative "bin" fallback that depended on CWD.
+// FIXED in audit-fix Task 2.6: the relative fallback is gone; the
+// path is now anchored to the executable directory (or, in the rare
+// `current_exe()` failure case, to the system temp dir).
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_bin_dir_relative_fallback() {
     let src = std::fs::read_to_string("src/core/binaries.rs").unwrap();
     assert!(
-        src.contains(r#"PathBuf::from("bin")"#),
-        "bin_dir() falls back to a relative 'bin' path that is CWD-dependent"
+        !src.contains(r#"PathBuf::from("bin")"#),
+        "bin_dir() must not fall back to a CWD-relative 'bin' path"
     );
 }
 
