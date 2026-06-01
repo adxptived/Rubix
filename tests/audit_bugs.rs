@@ -412,14 +412,16 @@ fn audit_binary_health_check_runs_on_main_thread() {
 // ffmpeg + a specific muxer. The UI lets the user enable both, but
 // the download command will fail with an opaque exit code 1 if
 // ffmpeg is missing.
+// FIXED in audit-fix Task 2.7: `core::download::should_embed_thumbnail`
+// returns false for `AudioOnly` when ffmpeg is missing.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_embed_thumbnail_audio_combination_unchecked() {
     let src = std::fs::read_to_string("src/core/download.rs").unwrap();
-    let has_guard = src.contains("embed_thumbnail && mode == AudioOnly")
-        || src.contains("mode != AudioOnly || !embed_thumbnail");
-    assert!(!has_guard,
-        "no guard for embed_thumbnail + AudioOnly — the user gets a confusing error if ffmpeg is missing");
+    assert!(
+        src.contains("should_embed_thumbnail"),
+        "download.rs should now use should_embed_thumbnail to gate --embed-thumbnail"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────

@@ -126,6 +126,21 @@ pub fn playlist_items_arg(items: &[usize]) -> Option<String> {
     )
 }
 
+/// Embedding a thumbnail requires ffmpeg *and* a non-audio-only output —
+/// otherwise yt-dlp will fail with an opaque exit code.
+pub fn should_embed_thumbnail(
+    options: &DownloadOptions,
+    ffmpeg: Option<&std::path::Path>,
+) -> bool {
+    if !options.embed_thumbnail {
+        return false;
+    }
+    if options.mode == DownloadMode::AudioOnly && ffmpeg.is_none() {
+        return false;
+    }
+    true
+}
+
 /// Build the yt-dlp command with all selected options applied.
 fn build_command(url: &str, options: &DownloadOptions) -> Command {
     let mut cmd = Command::new(binaries::yt_dlp());
@@ -150,7 +165,7 @@ fn build_command(url: &str, options: &DownloadOptions) -> Command {
     if options.embed_metadata {
         cmd.arg("--embed-metadata");
     }
-    if options.embed_thumbnail {
+    if should_embed_thumbnail(options, binaries::ffmpeg().as_deref()) {
         cmd.arg("--embed-thumbnail");
     }
     if options.download_subtitles {
@@ -442,5 +457,34 @@ mod tests {
     fn formats_playlist_items() {
         assert_eq!(playlist_items_arg(&[]), None);
         assert_eq!(playlist_items_arg(&[3, 1, 3, 2]).as_deref(), Some("1,2,3"));
+    }
+
+    #[test]
+    fn embed_thumbnail_disabled_for_audio_without_ffmpeg() {
+        let opts = DownloadOptions {
+            mode: DownloadMode::AudioOnly,
+            format: "mp3".into(),
+            embed_thumbnail: true,
+            ..Default::default()
+        };
+        // No ffmpeg -> guard must disable embedding.
+        assert!(!should_embed_thumbnail(&opts, None));
+        // With ffmpeg present, embedding is fine.
+        assert!(should_embed_thumbnail(
+            &opts,
+            Some(std::path::Path::new("/usr/bin/ffmpeg"))
+        ));
+    }
+
+    #[test]
+    fn embed_thumbnail_honours_user_toggle_for_video() {
+        let mut opts = DownloadOptions {
+            mode: DownloadMode::VideoAndAudio,
+            embed_thumbnail: true,
+            ..Default::default()
+        };
+        assert!(should_embed_thumbnail(&opts, None));
+        opts.embed_thumbnail = false;
+        assert!(!should_embed_thumbnail(&opts, None));
     }
 }
