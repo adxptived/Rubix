@@ -249,6 +249,43 @@ fn begin_job_download(
     );
 }
 
+/// Start next queued downloads if we have available slots
+fn start_next_if_available(
+    jobs: Signal<Vec<DownloadJob>>,
+    tx: mpsc::Sender<AppMessage>,
+    status: Signal<AppStatus>,
+    download: Signal<DownloadState>,
+) {
+    let max_concurrent = crate::config::AppConfig::load().max_concurrent_downloads;
+    
+    // Count currently downloading jobs
+    let currently_downloading = jobs.read().iter()
+        .filter(|job| job.status == crate::queue::JobStatus::Downloading)
+        .count();
+    
+    // Start new jobs if we have slots
+    let mut started = 0;
+    loop {
+        if currently_downloading + started >= max_concurrent {
+            break;
+        }
+        
+        let next_job_id = {
+            let read = jobs.read();
+            let auto = crate::config::AppConfig::load().auto_continue;
+            crate::queue::next_queued_job(&read, auto)
+        };
+        
+        match next_job_id {
+            Some(job_id) => {
+                begin_job_download(job_id, jobs, tx.clone(), status, download);
+                started += 1;
+            }
+            None => break,
+        }
+    }
+}
+
 fn refresh_binary_health(tx: mpsc::Sender<AppMessage>) {
     tokio::spawn(async move {
         let health = BinaryHealth::check();
@@ -552,21 +589,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             if *active_job_id.read() == Some(job_id) {
                                 status.set(AppStatus::Done);
                             }
-                            let next_job_id = {
-                                let read = jobs.read();
-                                let auto = crate::config::AppConfig::load().auto_continue;
-                                crate::queue::next_queued_job(&read, auto)
-                            };
-                            if let Some(next_id) = next_job_id {
-                                active_job_id.set(Some(next_id));
-                                begin_job_download(
-                                    next_id,
-                                    jobs,
-                                    tx.clone(),
-                                    status,
-                                    download,
-                                );
-                            }
+                            // Start next jobs if we have available slots
+                            start_next_if_available(jobs, tx.clone(), status, download);
                         }
                         AppMessage::DownloadError(job_id, err) => {
                             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
@@ -585,6 +609,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 job.reset_for_retry();
                             }
                             begin_job_download(job_id, jobs, tx.clone(), status, download);
+                            // Try to start more jobs if we have slots
+                            start_next_if_available(jobs, tx.clone(), status, download);
                         }
                         AppMessage::AppUpdateChecked(res) => {
                             app_update.set(match res {

@@ -21,6 +21,14 @@ pub struct AppConfig {
     /// Defaults to `false` so the user reviews the queue first.
     #[serde(default)]
     pub auto_continue: bool,
+    /// Maximum number of concurrent downloads. Default is 1 (sequential).
+    /// Set to 2-3 for parallel downloads.
+    #[serde(default = "default_concurrent")]
+    pub max_concurrent_downloads: usize,
+}
+
+fn default_concurrent() -> usize {
+    1
 }
 
 impl AppConfig {
