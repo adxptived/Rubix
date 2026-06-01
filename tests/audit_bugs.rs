@@ -318,22 +318,20 @@ fn audit_default_output_dir_is_cwd() {
 
 // ─────────────────────────────────────────────────────────────────────────
 // BUG: `start_app_update_check` -> `run_self_update` -> `update.bat`
-// does a single-shot `del current` followed by `ren new current`.
-// If the running process is still holding a file handle, the rename
-// can fail with "access denied" and the update is silently lost.
+// did a single-shot `del current` followed by `ren new current`.
+// If the running process was still holding a file handle, the rename
+// could fail with "access denied" and the update was silently lost.
+// FIXED in audit-fix Task 2.9: a retry loop now wraps the rename and
+// the `<exe>.new` is deleted on failure.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_self_update_batch_lacks_retry() {
     let src = std::fs::read_to_string("src/core/update.rs").unwrap();
-    // The script body itself is a `format!` of multiline text; check
-    // for the individual commands rather than the interpolated string.
-    assert!(src.contains("del"),
-        "update.bat should delete the running exe before renaming");
-    assert!(src.contains("ren"),
-        "update.bat should rename the new exe over the old one");
+    assert!(src.contains("del"), "update.bat should delete the running exe");
+    assert!(src.contains("ren"), "update.bat should rename the new exe over the old one");
     assert!(
-        !src.contains("retry"),
-        "update.bat has no retry loop; access-denied errors will surface as a failed update"
+        src.contains(":retry"),
+        "update.bat should now have a :retry label"
     );
 }
 

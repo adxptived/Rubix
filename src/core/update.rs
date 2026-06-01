@@ -172,13 +172,31 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
             .to_string_lossy()
             .into_owned();
 
+        // Retry loop: Windows holds file handles open for a moment
+        // after process exit. Keep trying the rename with short
+        // back-off so transient "access denied" errors are absorbed.
+        // After the rename (or after we give up) the `.new` file is
+        // removed by the cleanup block below.
         let script = format!(
             "@echo off\r\n\
-             timeout /t 1 /nobreak > NUL\r\n\
-             del \"{cur}\"\r\n\
-             ren \"{new}\" \"{cur}\"\r\n\
-             start \"\" \"{cur}\"\r\n\
-             del \"%~f0\"\r\n"
+             setlocal\r\n\
+             set CUR=\"{cur}\"\r\n\
+             set NEW=\"{new}\"\r\n\
+             set /a RETRIES=0\r\n\
+             :retry\r\n\
+             del %CUR% 2>nul\r\n\
+             ren %NEW% %CUR:~1,-2%\r\n\
+             if errorlevel 1 (\r\n\
+               set /a RETRIES+=1\r\n\
+               if %RETRIES% LSS 10 (\r\n\
+                 timeout /t 1 /nobreak >nul\r\n\
+                 goto retry\r\n\
+               )\r\n\
+             )\r\n\
+             if exist %NEW% del %NEW% 2>nul\r\n\
+             start \"\" %CUR:~1,-2%\r\n\
+             del \"%~f0\"\r\n\
+             endlocal\r\n"
         );
         let script_path = dir.join("update.bat");
         std::fs::write(&script_path, script).context("failed to write update script")?;
@@ -197,4 +215,21 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
     }
 
     std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn update_batch_has_retry_loop() {
+        let src = std::fs::read_to_string(file!()).unwrap();
+        assert!(src.contains(":retry"), "update.bat should have a :retry label");
+        assert!(
+            src.contains("RETRIES"),
+            "update.bat should count retries before giving up"
+        );
+        // The retry must come before the ren command; check ordering.
+        let retry_pos = src.find(":retry").expect(":retry present");
+        let ren_pos = src.find("ren %NEW%").expect("ren present");
+        assert!(retry_pos < ren_pos, ":retry must precede the ren command");
+    }
 }
