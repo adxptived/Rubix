@@ -52,10 +52,12 @@ fn audit_documentation_drift_egui_vs_dioxus() {
 // ─────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG 3: `app::current_link` is a closure that captures the *current*
+// BUG 3: `app::current_link` was a closure that captured the *current*
 // values of `url` and `metadata` at definition time, so after the user
-// pastes a new URL or switches to a different job, clicking the title
-// opens a stale URL.
+// pasted a new URL or switched to a different job, clicking the title
+// opened a stale URL.
+// FIXED in audit-fix Task 1.1: replaced with `current_link_value`
+// (a free function that re-reads its inputs on every call).
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_current_link_helper_recomputes_on_paste() {
@@ -89,15 +91,14 @@ fn audit_current_link_helper_recomputes_on_paste() {
 #[test]
 fn audit_current_link_snapshots_in_source() {
     let src = std::fs::read_to_string("src/app.rs").unwrap();
-    let snapshot_pattern = "let url_val = url.read().clone();";
     assert!(
-        src.contains(snapshot_pattern),
-        "current_link closure snapshots url at definition — should re-read each call"
+        src.contains("fn current_link_value"),
+        "app.rs should now expose current_link_value as a free function"
     );
-    let snapshot_meta = "let meta = metadata.read().clone();";
+    // The closure snapshot pattern must be gone.
     assert!(
-        src.contains(snapshot_meta),
-        "current_link closure snapshots metadata at definition — should re-read each call"
+        !src.contains("let url_val = url.read().clone();"),
+        "current_link closure snapshots url at definition — should re-read each call"
     );
 }
 
