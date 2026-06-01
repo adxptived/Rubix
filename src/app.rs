@@ -585,6 +585,34 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         AppMessage::DownloadComplete(job_id) => {
                             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
                                 job.status = JobStatus::Done;
+                                
+                                // Execute post-download action
+                                let action = crate::config::AppConfig::load().post_download_action;
+                                if action == "open_file" || action == "open_folder" {
+                                    let output_dir = if job.options.output_dir.is_empty() {
+                                        ".".to_string()
+                                    } else {
+                                        job.options.output_dir.clone()
+                                    };
+                                    
+                                    if let Some(title) = job.metadata.as_ref().map(|m| m.title.clone()) {
+                                        let safe_title = util::sanitize_filename(&title);
+                                        // Determine extension based on format
+                                        let ext = match job.options.format.as_str() {
+                                            "mp4" | "mkv" | "webm" => job.options.format.clone(),
+                                            "mp3" | "m4a" | "wav" | "aac" | "flac" | "opus" => job.options.format.clone(),
+                                            _ => "mp4".to_string(),
+                                        };
+                                        let file_path = std::path::Path::new(&output_dir)
+                                            .join(format!("{}.{}", safe_title, ext));
+                                        
+                                        if action == "open_file" && file_path.exists() {
+                                            let _ = open::that(file_path);
+                                        } else if action == "open_folder" {
+                                            let _ = open::that(&output_dir);
+                                        }
+                                    }
+                                }
                             }
                             if *active_job_id.read() == Some(job_id) {
                                 status.set(AppStatus::Done);

@@ -25,6 +25,9 @@ pub struct AppConfig {
     /// Set to 2-3 for parallel downloads.
     #[serde(default = "default_concurrent")]
     pub max_concurrent_downloads: usize,
+    /// Action to take after download completes: "none", "open_file", "open_folder"
+    #[serde(default)]
+    pub post_download_action: String,
 }
 
 fn default_concurrent() -> usize {
