@@ -187,6 +187,8 @@ fn build_command(url: &str, options: &DownloadOptions) -> Command {
         // Don't abort the whole run on a single failed item in a playlist.
         "--no-abort-on-error",
         "--no-warnings",
+        // Resume partial downloads (e.g. after network interruption).
+        "--continue",
     ]);
     cmd.arg("-o").arg(output_template(options));
 

@@ -7,6 +7,34 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use crate::ui::options::DownloadMode;
+
+/// A saved combination of download settings that the user can
+/// quickly switch between without manually adjusting each option.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FormatPreset {
+    /// Human-readable name shown in the UI dropdown.
+    pub name: String,
+    pub mode: DownloadMode,
+    pub format: String,
+    pub video_quality: String,
+    pub audio_quality: String,
+    pub codec: String,
+}
+
+impl Default for FormatPreset {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            mode: DownloadMode::VideoAndAudio,
+            format: "mp4".to_string(),
+            video_quality: "best".to_string(),
+            audio_quality: "best".to_string(),
+            codec: "best".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppConfig {
     /// Directory `yt-dlp` writes into. Empty string means "use the
@@ -28,6 +56,22 @@ pub struct AppConfig {
     /// Action to take after download completes: "none", "open_file", "open_folder"
     #[serde(default)]
     pub post_download_action: String,
+    /// User-saved format presets for quick switching. Stored in config
+    /// so they survive restarts.
+    #[serde(default)]
+    pub format_presets: Vec<FormatPreset>,
+    /// Index of the currently selected preset. `None` means custom
+    /// (the user has tweaked options manually).
+    #[serde(default)]
+    pub active_preset: Option<usize>,
+    /// Whether to automatically apply the active preset on startup.
+    #[serde(default)]
+    pub apply_preset_on_startup: bool,
+    /// Automatically check for and update bundled binaries (yt-dlp,
+    /// ffmpeg) on app startup. Defaults to false so users aren't
+    /// surprised by network activity.
+    #[serde(default)]
+    pub auto_update_binaries: bool,
 }
 
 fn default_concurrent() -> usize {
@@ -66,6 +110,53 @@ impl AppConfig {
         let body = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         std::fs::write(path, body)
     }
+
+    /// Apply a preset to the given `DownloadOptions`. Updates mode,
+    /// format, quality, and codec fields.
+    pub fn apply_preset(&self, idx: usize, opts: &mut crate::ui::options::DownloadOptions) {
+        let Some(preset) = self.format_presets.get(idx) else { return };
+        opts.mode = preset.mode.clone();
+        opts.format = preset.format.clone();
+        opts.video_quality = preset.video_quality.clone();
+        opts.audio_quality = preset.audio_quality.clone();
+        opts.codec = preset.codec.clone();
+    }
+
+    /// Add or update a preset. If a preset with the same name exists,
+    /// it is replaced; otherwise appended.
+    pub fn save_preset(&mut self, name: String, opts: &crate::ui::options::DownloadOptions) {
+        let new_preset = FormatPreset {
+            name: name.clone(),
+            mode: opts.mode.clone(),
+            format: opts.format.clone(),
+            video_quality: opts.video_quality.clone(),
+            audio_quality: opts.audio_quality.clone(),
+            codec: opts.codec.clone(),
+        };
+        if let Some(pos) = self.format_presets.iter().position(|p| p.name == name) {
+            self.format_presets[pos] = new_preset;
+        } else {
+            self.format_presets.push(new_preset);
+        }
+    }
+
+    /// Remove a preset by index. Shifts `active_preset` if needed.
+    pub fn remove_preset(&mut self, idx: usize) {
+        if idx >= self.format_presets.len() {
+            return;
+        }
+        self.format_presets.remove(idx);
+        // Adjust active_preset index
+        match self.active_preset {
+            Some(active) if active == idx => {
+                self.active_preset = None; // Was the removed one
+            }
+            Some(active) if active > idx => {
+                self.active_preset = Some(active - 1); // Shift down
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -97,5 +188,49 @@ mod tests {
         std::env::set_var("APPDATA", "/nonexistent/__rubix_test__");
         let cfg = AppConfig::load();
         assert_eq!(cfg.output_dir, "");
+    }
+
+    #[test]
+    fn preset_round_trip() {
+        let mut cfg = AppConfig::default();
+        let opts = crate::ui::options::DownloadOptions {
+            mode: DownloadMode::AudioOnly,
+            format: "mp3".into(),
+            video_quality: "best".into(),
+            audio_quality: "320K".into(),
+            codec: "libmp3lame".into(),
+            ..Default::default()
+        };
+        cfg.save_preset("Audio HQ".into(), &opts);
+        assert_eq!(cfg.format_presets.len(), 1);
+        assert_eq!(cfg.format_presets[0].name, "Audio HQ");
+        assert_eq!(cfg.format_presets[0].mode, DownloadMode::AudioOnly);
+        assert_eq!(cfg.format_presets[0].format, "mp3");
+
+        // Apply to fresh options
+        let mut target = crate::ui::options::DownloadOptions::default();
+        cfg.apply_preset(0, &mut target);
+        assert_eq!(target.mode, DownloadMode::AudioOnly);
+        assert_eq!(target.format, "mp3");
+        assert_eq!(target.audio_quality, "320K");
+        assert_eq!(target.codec, "libmp3lame");
+    }
+
+    #[test]
+    fn remove_preset_adjusts_active_index() {
+        let mut cfg = AppConfig::default();
+        cfg.save_preset("A".into(), &Default::default());
+        cfg.save_preset("B".into(), &Default::default());
+        cfg.save_preset("C".into(), &Default::default());
+        cfg.active_preset = Some(2); // Points to "C"
+
+        // Remove "B" (index 1) — "C" shifts to index 1
+        cfg.remove_preset(1);
+        assert_eq!(cfg.format_presets.len(), 2);
+        assert_eq!(cfg.active_preset, Some(1));
+
+        // Remove active preset — should become None
+        cfg.remove_preset(1);
+        assert_eq!(cfg.active_preset, None);
     }
 }

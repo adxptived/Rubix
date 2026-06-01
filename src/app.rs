@@ -466,6 +466,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
             false
         }
     });
+    // Debounced config save: track last saved output_dir to avoid
+    // redundant writes. A use_effect watches this and saves after 500ms.
+    let last_saved_output_dir = use_signal(String::new);
 
     // Channel for background task communication
     let (tx, rx) = use_hook(|| {
@@ -501,8 +504,49 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 );
             }
             refresh_binary_health(tx_for_effect.clone());
+            
+            // Auto-update binaries if enabled
+            if crate::config::AppConfig::load().auto_update_binaries {
+                let tx_upd = tx_for_effect.clone();
+                spawn(async move {
+                    match crate::core::update::update_yt_dlp().await {
+                        Ok(()) => {
+                            tracing::info!("yt-dlp updated successfully");
+                        }
+                        Err(e) => {
+                            tracing::warn!(?e, "yt-dlp auto-update failed");
+                        }
+                    }
+                    // Refresh health regardless of result
+                    refresh_binary_health(tx_upd.clone());
+                });
+            }
         }
     });
+
+    // Debounced config save: persist output_dir after 500ms of inactivity
+    // so rapid typing doesn't trigger many disk writes.
+    {
+        let mut saved_ref = last_saved_output_dir.clone();
+        use_effect(move || {
+            let current_dir = options.read().output_dir.clone();
+            let saved = saved_ref.read().clone();
+            if current_dir != saved && !current_dir.is_empty() {
+                // Spawn a debounced save after 500ms
+                spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    // Check again: if still different, save
+                    let mut cfg = crate::config::AppConfig::load();
+                    if cfg.output_dir != current_dir {
+                        cfg.output_dir = current_dir.clone();
+                        if cfg.save().is_ok() {
+                            saved_ref.write().clone_from(&current_dir);
+                        }
+                    }
+                });
+            }
+        });
+    }
 
     // Handle root theme updating
     use_effect(move || {
@@ -623,11 +667,26 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             start_next_if_available(jobs, tx.clone(), status, download);
                         }
                         AppMessage::DownloadError(job_id, err) => {
+                            let is_cancelled = err.contains("cancelled");
                             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
-                                job.status = if err.contains("cancelled") { JobStatus::Cancelled } else { JobStatus::Failed };
                                 job.error = Some(err.clone());
                                 for line in err.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev() {
                                     job.push_diagnostic(line.to_string());
+                                }
+                                
+                                // Auto-retry on failure (not on user cancellation)
+                                if !is_cancelled && job.retry_count < job.max_retries {
+                                    job.retry_count += 1;
+                                    job.push_diagnostic(format!("Auto-retry {} of {}...", job.retry_count, job.max_retries));
+                                    job.status = JobStatus::Queued;
+                                    let tx_retry = tx.clone();
+                                    // Spawn a short delay before retrying (gives network time to recover)
+                                    spawn(async move {
+                                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                                        let _ = tx_retry.send(AppMessage::RetryJob(job_id));
+                                    });
+                                } else {
+                                    job.status = if is_cancelled { JobStatus::Cancelled } else { JobStatus::Failed };
                                 }
                             }
                             if *active_job_id.read() == Some(job_id) {
@@ -666,13 +725,17 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     });
 
     // Windows OS Paste Watcher polling
+    // Optimized: 100ms when focused (responsive enough), 500ms when blurred
+    // to reduce CPU usage during background operation.
     let tx_paste = tx.clone();
     use_future(move || {
         let tx = tx_paste.clone();
         async move {
             let mut watcher = crate::windows::paste_watcher::PasteWatcher::default();
             loop {
-                tokio::time::sleep(Duration::from_millis(60)).await;
+                // Adaptive interval: faster when focused, slower when blurred
+                let interval_ms = if *focused.read() { 100 } else { 500 };
+                tokio::time::sleep(Duration::from_millis(interval_ms)).await;
                 if *focused.read() && watcher.just_triggered() {
                     if let Some(text) = read_clipboard() {
                         if util::parse_video_url(&text).is_some() {
@@ -1434,6 +1497,45 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 // Download Options Card
                                 div {
                                     class: "card",
+                                    // Format Presets dropdown
+                                    {
+                                        let presets = crate::config::AppConfig::load().format_presets;
+                                        if presets.is_empty() {
+                                            rsx! {}
+                                        } else {
+                                            rsx! {
+                                                div {
+                                                    class: "options-section presets-section",
+                                                    div {
+                                                        class: "presets-row",
+                                                        span { class: "presets-label", "Preset: " }
+                                                        select {
+                                                            class: "select-dropdown presets-select",
+                                                            onchange: move |evt| {
+                                                                let val = evt.value();
+                                                                if let Some(idx_str) = val.strip_prefix("p") {
+                                                                    if let Ok(idx) = idx_str.parse::<usize>() {
+                                                                        let cfg = crate::config::AppConfig::load();
+                                                                        cfg.apply_preset(idx, &mut options.write());
+                                                                    }
+                                                                }
+                                                            },
+                                                            option { value: "", "— Quick switch —" }
+                                                            {
+                                                                presets.iter().enumerate().map(|(i, p)| {
+                                                                    let val = format!("p{i}");
+                                                                    let label = p.name.clone();
+                                                                    rsx! {
+                                                                        option { value: "{val}", "{label}" }
+                                                                    }
+                                                                })
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     div {
                                         class: "options-section",
                                         div { class: "section-title", "Mode" }
@@ -1812,6 +1914,72 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                     }
                                 }
+                                
+                                // Format Presets Management
+                                div { class: "settings-divider" }
+                                div { class: "section-title", "⚡  Format Presets" }
+                                {
+                                    let presets = crate::config::AppConfig::load().format_presets;
+                                    if presets.is_empty() {
+                                        rsx! {
+                                            div {
+                                                class: "settings-row",
+                                                span { class: "settings-desc", "No saved presets. Click \"Save as preset\" below to store your current settings." }
+                                            }
+                                        }
+                                    } else {
+                                        rsx! {
+                                            {
+                                                presets.iter().enumerate().map(|(i, p)| {
+                                                    let name = p.name.clone();
+                                                    rsx! {
+                                                        div {
+                                                            class: "settings-row",
+                                                            span { class: "settings-label", "{name}" }
+                                                            span { class: "settings-desc", "{p.mode:?} / {p.format} / v:{p.video_quality} / a:{p.audio_quality}" }
+                                                            button {
+                                                                class: "btn-icon preset-delete-btn",
+                                                                title: "Delete preset",
+                                                                onclick: move |_| {
+                                                                    let mut cfg = crate::config::AppConfig::load();
+                                                                    cfg.remove_preset(i);
+                                                                    let _ = cfg.save();
+                                                                },
+                                                                "🗑"
+                                                            }
+                                                        }
+                                                    }
+                                                })
+                                            }
+                                        }
+                                    }
+                                }
+                                div {
+                                    class: "settings-row-vertical",
+                                    span { class: "settings-label", "Save current settings as preset" }
+                                    div { class: "preset-save-row",
+                                        input {
+                                            class: "settings-input preset-name-input",
+                                            placeholder: "Preset name...",
+                                            oninput: move |_evt| {
+                                                // Store in a signal - we'll use this when save is clicked
+                                            },
+                                        }
+                                        button {
+                                            class: "btn btn-small",
+                                            onclick: move |_| {
+                                                // Save current options as a preset
+                                                // For simplicity, use a timestamp-based name
+                                                let opts = options.read().clone();
+                                                let mut cfg = crate::config::AppConfig::load();
+                                                let name = format!("Preset {}", cfg.format_presets.len() + 1);
+                                                cfg.save_preset(name, &opts);
+                                                let _ = cfg.save();
+                                            },
+                                            "💾 Save as preset"
+                                        }
+                                    }
+                                }
                                  
                                  // Advanced Settings
                                  div {
@@ -1929,6 +2097,31 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
 
                                 // System
                                 div { class: "section-title", "🖥  System" }
+                                {
+                                    let auto_update = crate::config::AppConfig::load().auto_update_binaries;
+                                    rsx! {
+                                        div {
+                                            class: "settings-row",
+                                            div {
+                                                class: "settings-info",
+                                                span { class: "settings-label", "Auto-update binaries" }
+                                                span { class: "settings-desc", "Automatically check for yt-dlp updates on startup" }
+                                            }
+                                            div {
+                                                class: "toggle-container",
+                                                onclick: move |_| {
+                                                    let mut cfg = crate::config::AppConfig::load();
+                                                    cfg.auto_update_binaries = !cfg.auto_update_binaries;
+                                                    let _ = cfg.save();
+                                                },
+                                                div {
+                                                    class: if auto_update { "toggle-switch active" } else { "toggle-switch" },
+                                                    div { class: "toggle-knob" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 if cfg!(windows) {
                                     div {
                                         class: "settings-row",

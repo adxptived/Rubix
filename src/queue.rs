@@ -41,6 +41,10 @@ pub struct DownloadJob {
     pub cancel: JobCancellation,
     #[allow(dead_code)]
     pub task_handle: Option<std::sync::Arc<tokio::task::JoinHandle<()>>>,
+    /// Number of times this job has been retried after failure.
+    pub retry_count: u32,
+    /// Maximum number of automatic retries. Set per-job from config.
+    pub max_retries: u32,
 }
 
 impl DownloadJob {
@@ -62,6 +66,8 @@ impl DownloadJob {
             format_id: None,
             cancel: JobCancellation::new(),
             task_handle: None,
+            retry_count: 0,
+            max_retries: 2, // Default: retry up to 2 times
         }
     }
 
@@ -138,6 +144,7 @@ impl DownloadJob {
         self.status = JobStatus::Queued;
         self.error = None;
         self.progress = ProgressUpdate::default();
+        self.retry_count = 0; // Manual retry resets auto-retry counter
     }
 
     pub fn push_diagnostic(&mut self, line: impl Into<String>) {
