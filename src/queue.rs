@@ -1,0 +1,337 @@
+use crate::core::download::ProgressUpdate;
+use crate::core::metadata::VideoMetadata;
+use crate::ui::options::DownloadOptions;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+const DIAGNOSTIC_TAIL_LINES: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobStatus {
+    Queued,
+    Fetching,
+    Ready,
+    Downloading,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadJob {
+    pub id: u64,
+    pub url: String,
+    pub status: JobStatus,
+    pub metadata: Option<VideoMetadata>,
+    pub thumbnail_base64: Option<String>,
+    pub thumbnail_bytes: Option<Vec<u8>>,
+    pub selected_playlist_items: Vec<usize>,
+    pub options: DownloadOptions,
+    pub progress: ProgressUpdate,
+    pub error: Option<String>,
+    pub diagnostics: VecDeque<String>,
+    pub actual_height: Option<u32>,
+    pub format_id: Option<String>,
+}
+
+impl DownloadJob {
+    pub fn new(id: u64, url: String, options: DownloadOptions) -> Self {
+        Self {
+            id,
+            url,
+            status: JobStatus::Queued,
+            metadata: None,
+            thumbnail_base64: None,
+            thumbnail_bytes: None,
+            selected_playlist_items: Vec::new(),
+            options,
+            progress: ProgressUpdate::default(),
+            error: None,
+            diagnostics: VecDeque::with_capacity(DIAGNOSTIC_TAIL_LINES),
+            actual_height: None,
+            format_id: None,
+        }
+    }
+
+    pub fn playlist_count(&self) -> usize {
+        self.metadata
+            .as_ref()
+            .and_then(|m| m.entries.as_ref())
+            .map_or(0, Vec::len)
+    }
+
+    pub fn selected_or_all_playlist_items(&self) -> Vec<usize> {
+        if self.playlist_count() == 0 {
+            return Vec::new();
+        }
+        if self.selected_playlist_items.is_empty() {
+            (1..=self.playlist_count()).collect()
+        } else {
+            let mut items = self.selected_playlist_items.clone();
+            items.sort_unstable();
+            items.dedup();
+            items
+        }
+    }
+
+    pub fn options_for_download(&self) -> DownloadOptions {
+        let mut options = self.options.clone();
+        options.playlist_items = self.selected_or_all_playlist_items();
+        options
+    }
+
+    pub fn select_all_playlist_items(&mut self) {
+        self.selected_playlist_items = (1..=self.playlist_count()).collect();
+    }
+
+    pub fn clear_playlist_selection(&mut self) {
+        self.selected_playlist_items.clear();
+    }
+
+    pub fn toggle_playlist_item(&mut self, item: usize) {
+        if item == 0 || item > self.playlist_count() {
+            return;
+        }
+        if let Some(pos) = self.selected_playlist_items.iter().position(|n| *n == item) {
+            self.selected_playlist_items.remove(pos);
+        } else {
+            self.selected_playlist_items.push(item);
+            self.selected_playlist_items.sort_unstable();
+        }
+    }
+
+    pub fn set_progress(&mut self, progress: ProgressUpdate) {
+        self.actual_height = progress.actual_height.or(self.actual_height);
+        self.format_id = progress
+            .format_id
+            .clone()
+            .or_else(|| self.format_id.clone());
+        self.progress = progress;
+    }
+
+    pub fn push_diagnostic(&mut self, line: impl Into<String>) {
+        if self.diagnostics.len() == DIAGNOSTIC_TAIL_LINES {
+            self.diagnostics.pop_front();
+        }
+        self.diagnostics.push_back(line.into());
+    }
+
+    pub fn diagnostics_text(&self) -> String {
+        self.diagnostics
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BinaryHealth {
+    pub yt_dlp: ToolHealth,
+    pub ffmpeg: ToolHealth,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToolHealth {
+    pub name: &'static str,
+    pub path: Option<PathBuf>,
+    pub available: bool,
+    pub note: String,
+}
+
+impl BinaryHealth {
+    pub fn check() -> Self {
+        let yt_dlp_path = crate::core::binaries::bin_dir().join("yt-dlp.exe");
+        let ffmpeg_path = crate::core::binaries::bin_dir().join("ffmpeg.exe");
+
+        let yt_path_opt = if yt_dlp_path.exists() {
+            Some(yt_dlp_path)
+        } else {
+            which_on_path("yt-dlp")
+        };
+
+        let ff_path_opt = if ffmpeg_path.exists() {
+            Some(ffmpeg_path)
+        } else {
+            which_on_path("ffmpeg")
+        };
+
+        Self {
+            yt_dlp: ToolHealth {
+                name: "yt-dlp",
+                path: yt_path_opt.clone(),
+                available: yt_path_opt.is_some(),
+                note: "Required for metadata and downloads".to_string(),
+            },
+            ffmpeg: ToolHealth {
+                name: "ffmpeg",
+                path: ff_path_opt.clone(),
+                available: ff_path_opt.is_some(),
+                note: "Required for merging, audio extraction, thumbnails, and subtitles"
+                    .to_string(),
+            },
+        }
+    }
+}
+
+fn which_on_path(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let program_exe = if cfg!(windows) && !program.ends_with(".exe") {
+        format!("{program}.exe")
+    } else {
+        program.to_string()
+    };
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(&program_exe))
+        .find(|candidate| candidate.exists())
+}
+
+pub fn next_queued_job(jobs: &[DownloadJob]) -> Option<u64> {
+    jobs.iter()
+        .find(|job| job.status == JobStatus::Queued || job.status == JobStatus::Ready)
+        .map(|job| job.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::metadata::{PlaylistEntry, VideoMetadata};
+
+    fn playlist_meta(count: usize) -> VideoMetadata {
+        VideoMetadata {
+            type_name: Some("playlist".to_string()),
+            id: Some("playlist".to_string()),
+            title: "Playlist".to_string(),
+            uploader: None,
+            channel: None,
+            channel_url: None,
+            duration: None,
+            thumbnail: None,
+            formats: None,
+            entries: Some(
+                (1..=count)
+                    .map(|n| PlaylistEntry {
+                        id: format!("video{n:06}"),
+                        title: format!("Video {n}"),
+                        url: None,
+                        duration: None,
+                        uploader: None,
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    #[test]
+    fn playlist_selection_defaults_to_all() {
+        let mut job = DownloadJob::new(
+            1,
+            "https://youtube.com/playlist?list=x".into(),
+            DownloadOptions::default(),
+        );
+        job.metadata = Some(playlist_meta(3));
+        assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn playlist_selection_toggles_individual_items() {
+        let mut job = DownloadJob::new(
+            1,
+            "https://youtube.com/playlist?list=x".into(),
+            DownloadOptions::default(),
+        );
+        job.metadata = Some(playlist_meta(3));
+        job.toggle_playlist_item(2);
+        assert_eq!(job.selected_or_all_playlist_items(), vec![2]);
+        job.toggle_playlist_item(2);
+        assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn diagnostics_tail_keeps_last_twenty_lines() {
+        let mut job = DownloadJob::new(
+            1,
+            "https://youtu.be/dQw4w9WgXcQ".into(),
+            DownloadOptions::default(),
+        );
+        for n in 0..25 {
+            job.push_diagnostic(format!("line {n}"));
+        }
+        let lines: Vec<_> = job.diagnostics.iter().cloned().collect();
+        assert_eq!(lines.len(), 20);
+        assert_eq!(lines.first().map(String::as_str), Some("line 5"));
+        assert_eq!(lines.last().map(String::as_str), Some("line 24"));
+        
+        // Test diagnostics text formatting
+        let text = job.diagnostics_text();
+        assert!(text.starts_with("line 5\n"));
+        assert!(text.ends_with("\nline 24"));
+    }
+
+    #[test]
+    fn playlist_selection_operations() {
+        let mut job = DownloadJob::new(
+            1,
+            "https://youtube.com/playlist?list=x".into(),
+            DownloadOptions::default(),
+        );
+        job.metadata = Some(playlist_meta(5));
+        
+        // Initially empty means all selected
+        assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3, 4, 5]);
+
+        // Explicitly selecting all
+        job.select_all_playlist_items();
+        assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3, 4, 5]);
+
+        // Clearing selection returns to default (which behaves as all)
+        job.clear_playlist_selection();
+        assert_eq!(job.selected_or_all_playlist_items(), vec![1, 2, 3, 4, 5]);
+
+        // Toggling one item makes it the *only* selected item initially
+        job.toggle_playlist_item(2);
+        assert_eq!(job.selected_or_all_playlist_items(), vec![2]);
+        
+        // Options derived from job use selected items
+        let opts = job.options_for_download();
+        assert_eq!(opts.playlist_items, vec![2]);
+    }
+
+    #[test]
+    fn progress_preserves_height_and_format() {
+        let mut job = DownloadJob::new(
+            1,
+            "https://youtu.be/dQw4w9WgXcQ".into(),
+            DownloadOptions::default(),
+        );
+
+        let mut p1 = ProgressUpdate::default();
+        p1.actual_height = Some(1080);
+        p1.format_id = Some("137+251".to_string());
+        p1.percent = 10.0;
+        job.set_progress(p1);
+
+        assert_eq!(job.actual_height, Some(1080));
+        assert_eq!(job.format_id.as_deref(), Some("137+251"));
+        assert_eq!(job.progress.percent, 10.0);
+
+        let mut p2 = ProgressUpdate::default();
+        p2.percent = 50.0;
+        // p2 lacks actual_height and format_id; set_progress should preserve the old ones
+        job.set_progress(p2);
+
+        assert_eq!(job.actual_height, Some(1080));
+        assert_eq!(job.format_id.as_deref(), Some("137+251"));
+        assert_eq!(job.progress.percent, 50.0);
+
+        let mut p3 = ProgressUpdate::default();
+        p3.percent = 100.0;
+        p3.actual_height = Some(2160); // upgrade
+        p3.format_id = Some("315+251".to_string()); // upgrade
+        job.set_progress(p3);
+
+        assert_eq!(job.actual_height, Some(2160));
+        assert_eq!(job.format_id.as_deref(), Some("315+251"));
+        assert_eq!(job.progress.percent, 100.0);
+    }
+}

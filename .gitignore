@@ -9,4 +9,6 @@ _fix_*.py
 _patch*.py
 screen.png
 target-codex*/
+.codex-target*/
+.verify-target/
 yt-downloader/

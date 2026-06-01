@@ -1,8 +1,9 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
 mod clipboard;
 mod core;
+mod queue;
 mod ui;
 mod util;
 mod windows;
@@ -64,8 +65,8 @@ fn main() {
         .with_window(
             dioxus::desktop::WindowBuilder::new()
                 .with_title("Rubix")
-                .with_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 685.0))
-                .with_resizable(false)
+                .with_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 695.0))
+                .with_resizable(false),
         )
         .with_menu(None)
         .with_background_color((24, 26, 27, 255))

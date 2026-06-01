@@ -1,17 +1,32 @@
 //! Pure, side-effect-free helpers shared by the UI and covered by tests.
 
+use std::sync::OnceLock;
+
 /// Returns true if the given text looks like a valid YouTube URL.
 pub fn is_valid_youtube_url(text: &str) -> bool {
-    let u = text.trim().to_lowercase();
-    u.starts_with("http") && (u.contains("youtube.com") || u.contains("youtu.be"))
+    let Ok(url) = url::Url::parse(text.trim()) else {
+        return false;
+    };
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return false;
+    }
+    matches!(
+        url.host_str().map(str::to_ascii_lowercase).as_deref(),
+        Some(
+            "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtu.be"
+        )
+    )
 }
 
 /// Extract the 11-character YouTube video id from a URL, if present.
 pub fn extract_youtube_id(url: &str) -> Option<String> {
-    let re = regex::Regex::new(
-        r#"(?:youtube\.com/(?:[^/]+/.+/|(?:v|e(?:mbed)?)/|.*[?&]v=)|youtu\.be/)([^"&?/ ]{11})"#,
-    )
-    .ok()?;
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?:youtube\.com/(?:[^/]+/.+/|(?:v|e(?:mbed)?)/|.*[?&]v=)|youtu\.be/)([^"&?/ ]{11})"#,
+        )
+        .expect("youtube id regex should compile")
+    });
     let caps = re.captures(url)?;
     Some(caps.get(1)?.as_str().to_string())
 }
@@ -19,11 +34,6 @@ pub fn extract_youtube_id(url: &str) -> Option<String> {
 /// Build a canonical watch URL from a video id.
 pub fn watch_url(id: &str) -> String {
     format!("https://www.youtube.com/watch?v={}", id)
-}
-
-/// Build the high-resolution thumbnail URL for a video id.
-pub fn thumbnail_url(id: &str) -> String {
-    format!("https://i.ytimg.com/vi/{}/maxresdefault.jpg", id)
 }
 
 /// Human-readable duration like "1h 2m 3s".
@@ -155,7 +165,9 @@ mod tests {
 
     #[test]
     fn valid_youtube_urls() {
-        assert!(is_valid_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(is_valid_youtube_url(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        ));
         assert!(is_valid_youtube_url("  https://youtu.be/dQw4w9WgXcQ "));
         assert!(is_valid_youtube_url("HTTPS://YOUTUBE.COM/watch?v=abc"));
     }
@@ -164,6 +176,9 @@ mod tests {
     fn invalid_youtube_urls() {
         assert!(!is_valid_youtube_url("ftp://youtube.com"));
         assert!(!is_valid_youtube_url("https://vimeo.com/123"));
+        assert!(!is_valid_youtube_url(
+            "https://example.com/?next=youtube.com"
+        ));
         assert!(!is_valid_youtube_url("just some text"));
         assert!(!is_valid_youtube_url(""));
     }
@@ -188,10 +203,6 @@ mod tests {
     #[test]
     fn builds_urls() {
         assert_eq!(watch_url("abc"), "https://www.youtube.com/watch?v=abc");
-        assert_eq!(
-            thumbnail_url("abc"),
-            "https://i.ytimg.com/vi/abc/maxresdefault.jpg"
-        );
     }
 
     #[test]
@@ -226,9 +237,7 @@ mod tests {
         assert_eq!(p, "C:/out/My Video.jpg");
 
         // Base exists -> suffix with (1).
-        let p = thumbnail_save_path("C:/out", "My Video", |path| {
-            path == "C:/out/My Video.jpg"
-        });
+        let p = thumbnail_save_path("C:/out", "My Video", |path| path == "C:/out/My Video.jpg");
         assert_eq!(p, "C:/out/My Video (1).jpg");
 
         // Trailing slash handled.

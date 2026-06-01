@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const GITHUB_REPO: &str = "adxptived/Rubix";
 const USER_AGENT: &str = "rubix-updater";
@@ -10,6 +11,8 @@ const USER_AGENT: &str = "rubix-updater";
 fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
         .build()
         .context("failed to build HTTP client")
 }
@@ -45,7 +48,31 @@ pub async fn check_for_updates() -> Result<Option<String>> {
 
     let latest = release.tag_name.trim_start_matches('v').to_string();
     let current = env!("CARGO_PKG_VERSION");
-    Ok((latest != current).then_some(latest))
+    Ok((is_newer_semver(&latest, current)?).then_some(latest))
+}
+
+fn is_newer_semver(latest: &str, current: &str) -> Result<bool> {
+    fn parse(version: &str) -> Result<(u64, u64, u64)> {
+        let core = version.split_once('-').map_or(version, |(core, _)| core);
+        let mut parts = core.split('.');
+        let major = parts
+            .next()
+            .context("missing major version")?
+            .parse::<u64>()
+            .context("invalid major version")?;
+        let minor = parts
+            .next()
+            .unwrap_or("0")
+            .parse::<u64>()
+            .context("invalid minor version")?;
+        let patch = parts
+            .next()
+            .unwrap_or("0")
+            .parse::<u64>()
+            .context("invalid patch version")?;
+        Ok((major, minor, patch))
+    }
+    Ok(parse(latest)? > parse(current)?)
 }
 
 /// Download the new Rubix executable and hand off to a helper script that

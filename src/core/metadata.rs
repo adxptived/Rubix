@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::process::Stdio;
 use std::sync::OnceLock;
+use std::time::Duration;
 use tokio::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +34,10 @@ pub struct VideoMetadata {
     pub id: Option<String>,
     pub title: String,
     pub uploader: Option<String>,
+    /// Direct channel URL from yt-dlp (e.g. https://www.youtube.com/@ChannelName)
+    pub channel_url: Option<String>,
+    /// Channel display name (may differ from uploader)
+    pub channel: Option<String>,
     pub duration: Option<f64>,
     pub thumbnail: Option<String>,
     pub formats: Option<Vec<VideoFormat>>,
@@ -77,7 +82,13 @@ pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
 /// TLS/connection-pool setup cost on every fetch.
 fn thumb_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(reqwest::Client::new)
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .expect("thumbnail HTTP client should build")
+    })
 }
 
 pub async fn fetch_thumbnail(url: &str) -> Result<Vec<u8>> {
@@ -89,4 +100,85 @@ pub async fn fetch_thumbnail(url: &str) -> Result<Vec<u8>> {
         .bytes()
         .await?;
     Ok(bytes.to_vec())
+}
+
+/// Try all candidate URLs **in parallel** — returns bytes from whichever
+/// responds successfully first, aborting the rest.
+pub async fn fetch_thumbnail_first(urls: Vec<String>) -> Result<Vec<u8>> {
+    use std::sync::Arc;
+    use tokio::sync::{oneshot, Mutex};
+
+    if urls.is_empty() {
+        anyhow::bail!("no thumbnail candidates");
+    }
+
+    let (found_tx, found_rx) = oneshot::channel::<Vec<u8>>();
+    let sender = Arc::new(Mutex::new(Some(found_tx)));
+
+    let handles: Vec<_> = urls
+        .into_iter()
+        .map(|url| {
+            let tx = sender.clone();
+            tokio::spawn(async move {
+                if let Ok(bytes) = fetch_thumbnail(&url).await {
+                    let mut guard = tx.lock().await;
+                    if let Some(s) = guard.take() {
+                        let _ = s.send(bytes);
+                    }
+                }
+            })
+        })
+        .collect();
+
+    tokio::select! {
+        Ok(bytes) = found_rx => {
+            Ok(bytes)
+        }
+        _ = async { for h in handles { let _ = h.await; } } => {
+            Err(anyhow::anyhow!("all thumbnail candidates failed"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_video_format_json() {
+        let json = r#"{
+            "format_id": "137",
+            "ext": "mp4",
+            "resolution": "1920x1080",
+            "vcodec": "avc1.640028",
+            "acodec": "none",
+            "height": 1080,
+            "fps": 30.0,
+            "vbr": 3500.5
+        }"#;
+
+        let fmt: VideoFormat = serde_json::from_str(json).unwrap();
+        assert_eq!(fmt.format_id, "137");
+        assert_eq!(fmt.ext, "mp4");
+        assert_eq!(fmt.resolution.as_deref(), Some("1920x1080"));
+        assert_eq!(fmt.vcodec.as_deref(), Some("avc1.640028"));
+        assert_eq!(fmt.acodec.as_deref(), Some("none"));
+        assert_eq!(fmt.height, Some(1080));
+        assert_eq!(fmt.fps, Some(30.0));
+        assert_eq!(fmt.vbr, Some(3500.5));
+    }
+
+    #[test]
+    fn parses_playlist_entry_json() {
+        let json = r#"{
+            "id": "dQw4w9WgXcQ",
+            "title": "Rick Astley",
+            "duration": 212.0
+        }"#;
+
+        let entry: PlaylistEntry = serde_json::from_str(json).unwrap();
+        assert_eq!(entry.id, "dQw4w9WgXcQ");
+        assert_eq!(entry.title, "Rick Astley");
+        assert_eq!(entry.duration, Some(212.0));
+    }
 }

@@ -2,9 +2,10 @@ use crate::core::binaries;
 use crate::ui::options::{DownloadMode, DownloadOptions};
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -18,6 +19,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const CONCURRENT_FRAGMENTS: &str = "8";
 /// Socket read buffer; a larger buffer cuts syscall overhead on fast links.
 const BUFFER_SIZE: &str = "16M";
+const STDERR_TAIL_LINES: usize = 20;
 
 #[derive(Debug, Clone, Default)]
 pub struct ProgressUpdate {
@@ -26,6 +28,8 @@ pub struct ProgressUpdate {
     pub eta: String,
     pub size_str: String,
     pub status: String,
+    pub actual_height: Option<u32>,
+    pub format_id: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -36,6 +40,13 @@ struct YtDlpProgressJson {
     speed: Option<f64>,
     eta: Option<f64>,
     status: Option<String>,
+    info_dict: Option<YtDlpInfoJson>,
+}
+
+#[derive(Deserialize, Debug)]
+struct YtDlpInfoJson {
+    height: Option<u32>,
+    format_id: Option<String>,
 }
 
 const KB: f64 = 1024.0;
@@ -99,6 +110,22 @@ fn output_template(options: &DownloadOptions) -> String {
     format!("{}/{}", options.output_dir, template)
 }
 
+pub fn playlist_items_arg(items: &[usize]) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    let mut sorted = items.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    Some(
+        sorted
+            .into_iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
 /// Build the yt-dlp command with all selected options applied.
 fn build_command(url: &str, options: &DownloadOptions) -> Command {
     let mut cmd = Command::new(binaries::yt_dlp());
@@ -127,16 +154,40 @@ fn build_command(url: &str, options: &DownloadOptions) -> Command {
         cmd.arg("--embed-thumbnail");
     }
     if options.download_subtitles {
-        cmd.args(["--write-subs", "--embed-subs", "--sub-langs", "all"]);
+        let langs = options.subtitle_languages.trim();
+        cmd.args([
+            "--write-subs",
+            "--embed-subs",
+            "--sub-langs",
+            if langs.is_empty() { "all" } else { langs },
+        ]);
     }
-    if let Some(rate) = options.limit_rate.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(rate) = options
+        .limit_rate
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         cmd.arg("--limit-rate").arg(rate);
     }
-    if let Some(proxy) = options.proxy.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(proxy) = options
+        .proxy
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         cmd.arg("--proxy").arg(proxy);
     }
-    if let Some(sec) = options.download_sections.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(sec) = options
+        .download_sections
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         cmd.arg("--download-sections").arg(sec);
+    }
+    if let Some(items) = playlist_items_arg(&options.playlist_items) {
+        cmd.arg("--playlist-items").arg(items);
     }
 
     apply_format_selection(&mut cmd, options);
@@ -162,7 +213,8 @@ fn video_selector(quality: &str) -> String {
 fn apply_format_selection(cmd: &mut Command, options: &DownloadOptions) {
     match options.mode {
         DownloadMode::VideoAndAudio => {
-            cmd.arg("-f").arg(format!("{}+ba/b", video_selector(&options.video_quality)));
+            cmd.arg("-f")
+                .arg(format!("{}+ba/b", video_selector(&options.video_quality)));
             cmd.arg("--merge-output-format").arg(&options.format);
         }
         DownloadMode::AudioOnly => {
@@ -202,6 +254,8 @@ fn parse_progress_line(line: &str) -> Option<ProgressUpdate> {
             eta: format_eta(p.eta.unwrap_or(0.0)),
             size_str,
             status: p.status.unwrap_or_else(|| "downloading".to_string()),
+            actual_height: p.info_dict.as_ref().and_then(|i| i.height),
+            format_id: p.info_dict.and_then(|i| i.format_id),
         })
     } else if let Some(rest) = line.strip_prefix('[') {
         // Stage line like "[download] ..." -> show the stage name.
@@ -215,6 +269,30 @@ fn parse_progress_line(line: &str) -> Option<ProgressUpdate> {
     }
 }
 
+fn push_tail_line(tail: &Arc<Mutex<VecDeque<String>>>, line: String) {
+    let mut tail = tail.lock().expect("stderr tail lock poisoned");
+    if tail.len() == STDERR_TAIL_LINES {
+        tail.pop_front();
+    }
+    tail.push_back(line);
+}
+
+fn tail_lines(tail: &Arc<Mutex<VecDeque<String>>>) -> Vec<String> {
+    tail.lock()
+        .expect("stderr tail lock poisoned")
+        .iter()
+        .cloned()
+        .collect()
+}
+
+fn format_tail(tail: &[String]) -> String {
+    if tail.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nLast yt-dlp diagnostics:\n{}", tail.join("\n"))
+    }
+}
+
 pub async fn start_download(
     url: String,
     options: DownloadOptions,
@@ -225,11 +303,25 @@ pub async fn start_download(
         .spawn()
         .context("failed to launch yt-dlp")?;
     let stdout = child.stdout.take().context("no stdout from yt-dlp")?;
+    let stderr = child.stderr.take();
     let mut reader = BufReader::new(stdout).lines();
+    let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
+    let stderr_task = stderr.map(|stderr| {
+        let tail = stderr_tail.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                push_tail_line(&tail, line);
+            }
+        })
+    });
 
     loop {
         if cancel_flag.load(Ordering::Relaxed) {
             kill_child(&mut child).await;
+            if let Some(task) = &stderr_task {
+                task.abort();
+            }
             anyhow::bail!("Download cancelled.");
         }
 
@@ -247,11 +339,22 @@ pub async fn start_download(
 
     if cancel_flag.load(Ordering::Relaxed) {
         kill_child(&mut child).await;
+        if let Some(task) = &stderr_task {
+            task.abort();
+        }
         anyhow::bail!("Download cancelled.");
     }
 
     let status = child.wait().await?;
-    anyhow::ensure!(status.success(), "Download failed with status: {status}");
+    if let Some(task) = stderr_task {
+        let _ = task.await;
+    }
+    let stderr_tail = tail_lines(&stderr_tail);
+    anyhow::ensure!(
+        status.success(),
+        "Download failed with status: {status}{}",
+        format_tail(&stderr_tail)
+    );
     Ok(())
 }
 
@@ -291,9 +394,11 @@ mod tests {
 
     #[test]
     fn output_template_always_has_ext() {
-        let mut o = DownloadOptions::default();
-        o.output_dir = "C:/out".into();
-        o.filename_template = "%(title)s".into();
+        let mut o = DownloadOptions {
+            output_dir: "C:/out".into(),
+            filename_template: "%(title)s".into(),
+            ..Default::default()
+        };
         assert_eq!(output_template(&o), "C:/out/%(title)s.%(ext)s");
 
         o.filename_template = String::new();
@@ -323,5 +428,11 @@ mod tests {
     #[test]
     fn ignores_plain_lines() {
         assert!(parse_progress_line("just some text").is_none());
+    }
+
+    #[test]
+    fn formats_playlist_items() {
+        assert_eq!(playlist_items_arg(&[]), None);
+        assert_eq!(playlist_items_arg(&[3, 1, 3, 2]).as_deref(), Some("1,2,3"));
     }
 }

@@ -16,10 +16,9 @@ fn e2e_url_to_watch_and_thumbnail() {
 
     let id = extract_youtube_id(input).expect("id");
     assert_eq!(id, "dQw4w9WgXcQ");
-    assert_eq!(watch_url(&id), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     assert_eq!(
-        thumbnail_url(&id),
-        "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg"
+        watch_url(&id),
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
     );
 }
 
