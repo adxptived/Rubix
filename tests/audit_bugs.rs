@@ -179,20 +179,25 @@ fn audit_url_validation_accepts_youtube_homepage() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// EDGE CASE: `parse_progress_line` ignores lines that start with
+// EDGE CASE: `parse_progress_line` used to ignore lines that start with
 // whitespace. Real yt-dlp output may have a leading space while the
 // buffer is being flushed.
+// FIXED in audit-fix Task 2.1: helper now trims the line first.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_parse_progress_line_rejects_whitespace_prefixed_json() {
     let noisy = r#" {"downloaded_bytes":1,"total_bytes":10}"#;
-    assert!(parse_progress_line_for_test(noisy).is_none(),
-        "leading-whitespace JSON is silently dropped — should trim the line first");
+    assert!(
+        parse_progress_line_for_test(noisy).is_some(),
+        "whitespace-prefixed JSON should now be parsed"
+    );
 }
 
 fn parse_progress_line_for_test(line: &str) -> Option<TestProgress> {
-    if line.starts_with('{') && line.ends_with('}') {
-        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    // Mirror of `core::download::parse_progress_line` — must also trim.
+    let trimmed = line.trim();
+    if trimmed.starts_with('{') && trimmed.ends_with('}') {
+        let v: serde_json::Value = serde_json::from_str(trimmed).ok()?;
         Some(TestProgress {
             downloaded: v["downloaded_bytes"].as_u64().unwrap_or(0),
             total: v["total_bytes"].as_u64().unwrap_or(0),
@@ -253,20 +258,19 @@ fn audit_next_queued_job_picks_ready_jobs() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG: `extract_youtube_id` does NOT recognize `youtube.com/shorts/<id>`
+// BUG: `extract_youtube_id` did NOT recognize `youtube.com/shorts/<id>`
 // or `youtube.com/live/<id>` — both common share URLs.
+// FIXED in audit-fix Task 2.2: regex now matches `shorts/` and `live/`.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_extract_youtube_id_misses_shorts_and_live() {
     assert_eq!(
-        extract_youtube_id("https://www.youtube.com/shorts/dQw4w9WgXcQ"),
-        None,
-        "shorts links should be supported"
+        extract_youtube_id("https://www.youtube.com/shorts/dQw4w9WgXcQ").as_deref(),
+        Some("dQw4w9WgXcQ")
     );
     assert_eq!(
-        extract_youtube_id("https://www.youtube.com/live/dQw4w9WgXcQ"),
-        None,
-        "live links should be supported"
+        extract_youtube_id("https://www.youtube.com/live/dQw4w9WgXcQ").as_deref(),
+        Some("dQw4w9WgXcQ")
     );
     assert_eq!(
         extract_youtube_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(),
@@ -453,15 +457,19 @@ fn audit_download_progress_is_active_job_scoped() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// COVERAGE GAP: there is no test for the `fallback (1)..1000` branch
-// of `thumbnail_save_path`. With 1000 collisions the function
-// returns the bare name (a real bug — silent overwrite).
+// COVERAGE GAP: there was no test for the `fallback (1)..1000` branch
+// of `thumbnail_save_path`. With 1000 collisions the function used to
+// return the bare name (silent overwrite).
+// FIXED in audit-fix Task 2.11: helper now falls back to a
+// high-entropy suffix after 10 000 collisions.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_thumbnail_paths_max_iterations() {
     let p = thumbnail_save_path("out", "x", |_| true);
-    assert_eq!(p, "out/x.jpg",
-        "after 1000 collisions thumbnail_save_path silently returns the base name — overwrite risk");
+    assert_ne!(
+        p, "out/x.jpg",
+        "after 10 000 collisions thumbnail_save_path must NOT silently return the base name"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────

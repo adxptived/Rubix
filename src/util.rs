@@ -19,11 +19,19 @@ pub fn is_valid_youtube_url(text: &str) -> bool {
 }
 
 /// Extract the 11-character YouTube video id from a URL, if present.
+///
+/// Recognised shapes:
+///   * `youtube.com/watch?v=<id>` (incl. extra query params)
+///   * `youtu.be/<id>` (incl. extra query params)
+///   * `youtube.com/embed/<id>`
+///   * `youtube.com/shorts/<id>`
+///   * `youtube.com/live/<id>`
+///   * `youtube.com/<channel>/.../<id>` (e.g. playlist/feature=share)
 pub fn extract_youtube_id(url: &str) -> Option<String> {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
         regex::Regex::new(
-            r#"(?:youtube\.com/(?:[^/]+/.+/|(?:v|e(?:mbed)?)/|.*[?&]v=)|youtu\.be/)([^"&?/ ]{11})"#,
+            r#"(?:youtube\.com/(?:[^/]+/.+/|(?:v|e(?:mbed)?|shorts|live)/|.*[?&]v=)|youtu\.be/)([^"&?/ ]{11})"#,
         )
         .expect("youtube id regex should compile")
     });
@@ -107,6 +115,10 @@ pub fn sanitize_filename(title: &str) -> String {
 
 /// Build a non-clobbering destination path for a saved thumbnail.
 /// `exists` lets tests inject filesystem state; in the app it is `Path::exists`.
+///
+/// Up to 10 000 collisions are handled with ` (1)`, ` (2)`, ...; after that
+/// we fall back to a high-entropy suffix derived from the current time
+/// and the process id so we never silently overwrite an existing file.
 pub fn thumbnail_save_path(dir: &str, title: &str, exists: impl Fn(&str) -> bool) -> String {
     let stem = sanitize_filename(title);
     let sep = if dir.ends_with('/') || dir.ends_with('\\') || dir.is_empty() {
@@ -119,13 +131,22 @@ pub fn thumbnail_save_path(dir: &str, title: &str, exists: impl Fn(&str) -> bool
     if !exists(&first) {
         return first;
     }
-    for n in 1..1000 {
+    for n in 1..10_000 {
         let candidate = format!("{} ({}).jpg", base, n);
         if !exists(&candidate) {
             return candidate;
         }
     }
-    first
+    // Last-resort: timestamp + pid + monotonic counter. No new dependency.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}_{}-{:x}-{:x}.jpg", base, ts, pid, n)
 }
 
 /// Decide whether a key event is the "paste" shortcut (Ctrl/Cmd + V).
@@ -201,6 +222,18 @@ mod tests {
     }
 
     #[test]
+    fn extracts_shorts_and_live() {
+        assert_eq!(
+            extract_youtube_id("https://www.youtube.com/shorts/dQw4w9WgXcQ").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            extract_youtube_id("https://www.youtube.com/live/dQw4w9WgXcQ").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
+    }
+
+    #[test]
     fn builds_urls() {
         assert_eq!(watch_url("abc"), "https://www.youtube.com/watch?v=abc");
     }
@@ -243,6 +276,18 @@ mod tests {
         // Trailing slash handled.
         let p = thumbnail_save_path("C:/out/", "x", |_| false);
         assert_eq!(p, "C:/out/x.jpg");
+    }
+
+    #[test]
+    fn thumbnail_path_falls_back_after_10k_collisions() {
+        // Every candidate collides -> the helper must NOT return the
+        // base name (which would silently overwrite an existing file).
+        let p = thumbnail_save_path("out", "x", |_| true);
+        assert!(
+            p.starts_with("out/x_") || p.starts_with("out/x ("),
+            "expected high-entropy suffix, got: {p}"
+        );
+        assert!(p.ends_with(".jpg"));
     }
 
     #[test]

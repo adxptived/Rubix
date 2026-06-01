@@ -233,7 +233,8 @@ fn apply_format_selection(cmd: &mut Command, options: &DownloadOptions) {
 }
 
 /// Parse one line of yt-dlp output into a progress update, if it is one.
-fn parse_progress_line(line: &str) -> Option<ProgressUpdate> {
+fn parse_progress_line(raw_line: &str) -> Option<ProgressUpdate> {
+    let line = raw_line.trim();
     if line.starts_with('{') && line.ends_with('}') {
         let p: YtDlpProgressJson = serde_json::from_str(line).ok()?;
         let total = p.total_bytes.or(p.total_bytes_estimate).unwrap_or(0);
@@ -416,6 +417,13 @@ mod tests {
         assert_eq!(p.speed, "1.00 MB/s");
         assert_eq!(p.eta, "00:30");
         assert_eq!(p.size_str, "50 B / 100 B");
+    }
+
+    #[test]
+    fn parses_whitespace_prefixed_json() {
+        // yt-dlp may flush a leading space during a fast progress tick.
+        let p = parse_progress_line(r#" {"downloaded_bytes":1,"total_bytes":10}"#);
+        assert!(p.is_some(), "leading whitespace should be trimmed");
     }
 
     #[test]
