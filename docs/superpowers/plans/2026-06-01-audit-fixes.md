@@ -10,6 +10,33 @@
 
 ---
 
+## Progress Summary (Updated 2026-06-01)
+
+### ✅ Completed (Phase 1 Critical Fixes)
+- **Fix 1**: Removed duplicate `register_context_menu` function (cross-platform compilation fix)
+- **Fix 2**: Consolidated duplicate `BinaryHealth` types (eliminated dead code)
+- **Fix 3**: Added SHA256 checksum verification to self-update (security fix)
+- **Fix 4**: Fixed batch script path escaping in update.rs (prevented path injection)
+- **Fix 5**: Added cleanup of `.new` file on update failure (prevented partial files)
+- **Fix 6**: Completed per-job cancellation migration (removed global `cancel_flag`)
+- **Fix 7**: Added `RetryJob` message handler for failed/cancelled downloads
+- **Task 1.1**: Consolidated `current_link_value` into util.rs (eliminated duplicate)
+
+**Test Status**: 82 tests passing (56 unit + 26 e2e)
+
+**Commits**: 
+- `1593291` - fix(phase1): critical bug fixes and security improvements
+- `0f6ab81` - fix(app): consolidate current_link_value into util.rs
+
+### 🔄 Remaining Work
+- Phase 1: Tasks 1.2, 1.3, 1.4 (dead code removal, docs update, playlist fix)
+- Phase 2: Tasks 2.1-2.12 (P1 bugs - whitespace trim, URL validation, thumbnail abort, etc.)
+- Phase 3: Tasks 3.1-3.5 (P2 UX bugs - retry button, config persistence, etc.)
+- Phase 4: Tasks 4.1-4.8 (P3 polish - duration clamp, AltGr fix, drag-drop, batch URLs)
+- Phase 5: Final verification and clippy sweep
+
+---
+
 ## File Structure (deltas vs current)
 
 | File | Action | Purpose |
