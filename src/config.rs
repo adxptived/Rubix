@@ -16,6 +16,11 @@ pub struct AppConfig {
     /// Optional theme name. Reserved for the dark/light toggle.
     #[serde(default)]
     pub theme: Option<String>,
+    /// When `true`, `next_queued_job` picks up `Ready` jobs (fresh
+    /// playlist entries) as soon as the previous download finishes.
+    /// Defaults to `false` so the user reviews the queue first.
+    #[serde(default)]
+    pub auto_continue: bool,
 }
 
 impl AppConfig {

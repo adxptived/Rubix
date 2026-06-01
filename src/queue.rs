@@ -1,4 +1,4 @@
-use crate::core::download::ProgressUpdate;
+use crate::core::download::{JobCancellation, ProgressUpdate};
 use crate::core::metadata::VideoMetadata;
 use crate::ui::options::DownloadOptions;
 use std::collections::VecDeque;
@@ -38,6 +38,8 @@ pub struct DownloadJob {
     pub diagnostics: VecDeque<String>,
     pub actual_height: Option<u32>,
     pub format_id: Option<String>,
+    pub cancel: JobCancellation,
+    pub task_handle: Option<std::sync::Arc<tokio::task::JoinHandle<()>>>,
 }
 
 impl DownloadJob {
@@ -57,6 +59,8 @@ impl DownloadJob {
             diagnostics: VecDeque::with_capacity(DIAGNOSTIC_TAIL_LINES),
             actual_height: None,
             format_id: None,
+            cancel: JobCancellation::new(),
+            task_handle: None,
         }
     }
 
@@ -163,6 +167,8 @@ pub struct ToolHealth {
     pub path: Option<PathBuf>,
     pub available: bool,
     pub note: String,
+    #[allow(dead_code)]
+    pub bitness: crate::core::binaries::BinaryBitness,
 }
 
 impl BinaryHealth {
@@ -182,12 +188,21 @@ impl BinaryHealth {
             which_on_path("ffmpeg")
         };
 
+        let yt_bitness = yt_path_opt.as_ref()
+            .and_then(|p| crate::core::binaries::detect_bitness(p).ok())
+            .unwrap_or(crate::core::binaries::BinaryBitness::Unknown);
+
+        let ff_bitness = ff_path_opt.as_ref()
+            .and_then(|p| crate::core::binaries::detect_bitness(p).ok())
+            .unwrap_or(crate::core::binaries::BinaryBitness::Unknown);
+
         Self {
             yt_dlp: ToolHealth {
                 name: "yt-dlp",
                 path: yt_path_opt.clone(),
                 available: yt_path_opt.is_some(),
                 note: "Required for metadata and downloads".to_string(),
+                bitness: yt_bitness,
             },
             ffmpeg: ToolHealth {
                 name: "ffmpeg",
@@ -195,6 +210,7 @@ impl BinaryHealth {
                 available: ff_path_opt.is_some(),
                 note: "Required for merging, audio extraction, thumbnails, and subtitles"
                     .to_string(),
+                bitness: ff_bitness,
             },
         }
     }
@@ -212,9 +228,19 @@ fn which_on_path(program: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.exists())
 }
 
-pub fn next_queued_job(jobs: &[DownloadJob]) -> Option<u64> {
+/// Pick the next job to start downloading.
+///
+/// By default only `Queued` jobs are picked - `Ready` jobs (e.g. a
+/// freshly fetched playlist entry that has not yet been explicitly
+/// queued) are left alone so the user can review / edit them first.
+/// When `auto_continue` is `true` the helper widens the search to
+/// also include `Ready` jobs.
+pub fn next_queued_job(jobs: &[DownloadJob], auto_continue: bool) -> Option<u64> {
     jobs.iter()
-        .find(|job| job.status == JobStatus::Queued || job.status == JobStatus::Ready)
+        .find(|job| {
+            job.status == JobStatus::Queued
+                || (auto_continue && job.status == JobStatus::Ready)
+        })
         .map(|job| job.id)
 }
 

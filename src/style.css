@@ -1097,6 +1097,21 @@ body {
   color: var(--text);
 }
 
+.queue-retry-btn {
+  background: none;
+  border: none;
+  color: var(--fg-muted);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 6px;
+  line-height: 1;
+  transition: color 0.15s;
+}
+
+.queue-retry-btn:hover {
+  color: var(--accent);
+}
+
 .settings-input {
   max-width: 220px;
   width: 100%;

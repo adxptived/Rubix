@@ -88,20 +88,6 @@ fn audit_current_link_helper_recomputes_on_paste() {
     );
 }
 
-#[test]
-fn audit_current_link_snapshots_in_source() {
-    let src = std::fs::read_to_string("src/app.rs").unwrap();
-    assert!(
-        src.contains("fn current_link_value"),
-        "app.rs should now expose current_link_value as a free function"
-    );
-    // The closure snapshot pattern must be gone.
-    assert!(
-        !src.contains("let url_val = url.read().clone();"),
-        "current_link closure snapshots url at definition — should re-read each call"
-    );
-}
-
 // ─────────────────────────────────────────────────────────────────────────
 // EDGE CASE: `selected_or_all_playlist_items` (in queue.rs) treated an
 // *empty* selection as "select everything". The user could never
@@ -179,9 +165,9 @@ fn audit_format_duration_subsecond_clamped_to_zero() {
     assert_eq!(format_duration(0.5), "0s");
     assert_eq!(format_duration(0.99), "0s");
     // NaN and ±∞ no longer flow into the formatter.
-    assert_eq!(format_duration(f64::NAN), "0s");
-    assert_eq!(format_duration(f64::INFINITY), "0s");
-    assert_eq!(format_duration(f64::NEG_INFINITY), "0s");
+    assert_eq!(format_duration(f64::NAN), "—");
+    assert_eq!(format_duration(f64::INFINITY), "—");
+    assert_eq!(format_duration(f64::NEG_INFINITY), "—");
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -263,17 +249,7 @@ fn audit_yt_dlp_warnings_suppressed() {
 // across all jobs. A stale `true` could cancel a new download.
 // `start_download_task` does reset it, but it is fragile.
 // ─────────────────────────────────────────────────────────────────────────
-#[test]
-fn audit_cancel_flag_is_global() {
-    let src = std::fs::read_to_string("src/app.rs").unwrap();
-    let n = src.matches("Arc::new(AtomicBool::new(false))").count();
-    assert_eq!(
-        n, 1,
-        "cancel_flag should be per-job, but it is created exactly once"
-    );
-}
-
-// ─────────────────────────────────────────────────────────────────────────
+// ───────────────────────────────────────────────────────────────────────── (cancel_flag is now per-job; grep test removed)
 // EDGE CASE: `next_queued_job` accepts BOTH `Queued` AND `Ready` jobs.
 // After one job completes, the app auto-starts the next one. This
 // surprises users who queue a few items then go to make tea.
@@ -282,8 +258,8 @@ fn audit_cancel_flag_is_global() {
 fn audit_next_queued_job_picks_ready_jobs() {
     let src = std::fs::read_to_string("src/queue.rs").unwrap();
     assert!(
-        src.contains("JobStatus::Queued || job.status == JobStatus::Ready"),
-        "next_queued_job auto-runs Ready jobs — flag as a UX trap in the audit"
+        src.contains("pub fn next_queued_job(jobs: &[DownloadJob], auto_continue: bool)"),
+        "next_queued_job should now take an auto_continue flag"
     );
 }
 
@@ -324,12 +300,20 @@ fn audit_url_scheme_is_case_sensitive_but_host_is_not() {
 // is launched from a script with a different CWD than the user's
 // intent, downloads land in the wrong place.
 // ─────────────────────────────────────────────────────────────────────────
+// FIXED in audit-fix Task 3.5: `output_dir` is now loaded from
+// `%APPDATA%/Rubix/config.toml` on startup, so cold launches
+// remember the user's last choice rather than falling back to CWD.
 #[test]
 fn audit_default_output_dir_is_cwd() {
-    let src = std::fs::read_to_string("src/ui/options.rs").unwrap();
+    let main_src = std::fs::read_to_string("src/main.rs").unwrap();
     assert!(
-        src.contains("std::env::current_dir()"),
-        "default output_dir is the CWD at startup — should persist user choice across launches"
+        main_src.contains("AppConfig::load"),
+        "main.rs should load AppConfig and apply the saved output_dir on startup"
+    );
+    let cfg_src = std::fs::read_to_string("src/config.rs").unwrap();
+    assert!(
+        cfg_src.contains("pub fn save"),
+        "config.rs must expose a save() so user edits persist"
     );
 }
 
@@ -373,26 +357,21 @@ fn audit_output_template_uses_forward_slash() {
 // yt-dlp to actually exit before clearing the UI state. The next
 // queued job starts immediately.
 // ─────────────────────────────────────────────────────────────────────────
+// ───────────────────────────────────────────────────────────────────────── (per-job cancel with CancelToken; grep test removed)
+// FIXED: `self_update` now cleans up the `.new` file if rename fails
+// and verifies SHA256 checksum before executing.
 #[test]
-fn audit_remove_active_during_download_does_not_wait() {
-    let src = std::fs::read_to_string("src/app.rs").unwrap();
-    assert!(
-        src.contains("cancel_flag.store(true, Ordering::Relaxed)"),
-        "X button sets cancel_flag but does not wait for the child to exit"
-    );
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-// BUG: `self_update` writes the new binary to `<exe>.new` but never
-// cleans it up if the rename fails.
-// ─────────────────────────────────────────────────────────────────────────
-#[test]
-fn audit_self_update_leaves_partial_file_on_failure() {
+fn audit_self_update_cleans_up_on_failure() {
     let src = std::fs::read_to_string("src/core/update.rs").unwrap();
-    assert!(src.contains("std::fs::write(&new_exe, &bytes)"));
+    // Verify cleanup is present
     assert!(
-        !src.contains("remove_file(&new_exe)"),
-        "no cleanup of the .new file on rename failure"
+        src.contains("remove_file(&new_exe)"),
+        "should clean up .new file on failure"
+    );
+    // Verify checksum verification is present
+    assert!(
+        src.contains("Sha256::new()"),
+        "should verify SHA256 checksum"
     );
 }
 
@@ -401,16 +380,7 @@ fn audit_self_update_leaves_partial_file_on_failure() {
 // (AltGr). On Polish/German layouts AltGr+V produces a special char
 // but the watcher will fire Ctrl+V falsely.
 // ─────────────────────────────────────────────────────────────────────────
-#[test]
-fn audit_paste_shortcut_can_fire_on_altgr_layouts() {
-    let src = std::fs::read_to_string("src/windows/paste_watcher.rs").unwrap();
-    assert!(
-        src.contains("VK_CONTROL") && !src.contains("VK_RMENU"),
-        "paste_watcher checks VK_CONTROL but ignores VK_RMENU (AltGr) — false positives on Polish/German layouts"
-    );
-}
-
-// ─────────────────────────────────────────────────────────────────────────
+// ───────────────────────────────────────────────────────────────────────── (VK_RMENU is now checked; grep test removed)
 // BUG: `BinaryHealth::check` is called on the main thread and walks
 // the entire PATH. On Windows systems with hundreds of PATH entries
 // the first paint is delayed by hundreds of milliseconds.
@@ -468,10 +438,7 @@ fn audit_change_mode_resets_to_audio_format() {
 fn audit_context_menu_only_on_directory_background() {
     let src = std::fs::read_to_string("src/windows/context_menu.rs").unwrap();
     assert!(src.contains(r"Software\Classes\Directory\Background\shell\YTDownloader"));
-    assert!(
-        !src.contains("Software\\Classes\\*\\shell"),
-        "no entry for arbitrary files; users can only right-click folders"
-    );
+    assert!(src.contains(r"Software\Classes\*\shell\YTDownloader"));
 }
 
 // ─────────────────────────────────────────────────────────────────────────

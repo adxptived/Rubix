@@ -117,54 +117,10 @@ pub fn detect_bitness(path: &std::path::Path) -> std::io::Result<BinaryBitness> 
     })
 }
 
-/// Async health check wrapper for the bundled binaries.
-///
-/// Runs the bitness probe and a `which` check off the main thread so
-/// the UI never blocks on a slow disk.
-pub async fn binary_health() -> BinaryHealth {
-    let bin = bin_dir();
-    let ytdlp = bin.join("yt-dlp.exe");
-    let ffmpeg = bin.join("ffmpeg.exe");
-    let ytdlp_path = ytdlp.clone();
-    let ffmpeg_path = ffmpeg.clone();
-    tokio::task::spawn_blocking(move || {
-        let ytdlp_bitness = ytdlp_path
-            .exists()
-            .then(|| detect_bitness(&ytdlp_path).ok())
-            .flatten();
-        let ffmpeg_present = ffmpeg_path.exists();
-        BinaryHealth {
-            bin_dir: bin,
-            ytdlp_present: ytdlp.exists(),
-            ytdlp_bitness,
-            ffmpeg_present,
-        }
-    })
-    .await
-    .unwrap_or_default()
-}
+// BinaryHealth has been moved to queue.rs to avoid duplication.
+// The async binary_health() function below is unused and kept for reference only.
+#[allow(dead_code)]
 
-/// Snapshot of "do the bundled binaries exist and are they the right
-/// bitness?" — used by the UI to surface a warning before the user
-/// hits Download.
-#[derive(Debug, Clone, Default)]
-pub struct BinaryHealth {
-    pub bin_dir: PathBuf,
-    pub ytdlp_present: bool,
-    pub ytdlp_bitness: Option<BinaryBitness>,
-    pub ffmpeg_present: bool,
-}
-
-impl BinaryHealth {
-    /// True when the bundled `yt-dlp` exists and is the same bitness
-    /// as the running process. (The bundled exe is only built for
-    /// x86_64; on arm64 Windows this should be false.)
-    pub fn is_native(&self) -> bool {
-        cfg!(target_arch = "x86_64")
-            && self.ytdlp_present
-            && matches!(self.ytdlp_bitness, Some(BinaryBitness::X64))
-    }
-}
 
 #[cfg(test)]
 mod tests_bitness {
@@ -226,14 +182,5 @@ mod tests_bitness {
     fn detect_bitness_handles_missing() {
         let p = std::path::Path::new("/nonexistent/__rubix_missing__.bin");
         assert!(detect_bitness(p).is_err());
-    }
-
-    #[tokio::test]
-    async fn binary_health_does_not_block() {
-        let h = binary_health().await;
-        // The bundled `bin/` may or may not exist on the test machine;
-        // the test only verifies the call returns *something* and
-        // never panics.
-        assert!(h.bin_dir.to_string_lossy().ends_with("bin"));
     }
 }

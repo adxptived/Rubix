@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 /// A small RAII wrapper around `Arc<AtomicBool>` so callers can give
 /// each job its own cancellation handle and check / set it without
 /// leaking references to a global flag.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct JobCancellation {
     flag: Arc<AtomicBool>,
 }
@@ -358,7 +358,7 @@ pub async fn start_download(
     url: String,
     options: DownloadOptions,
     tx: mpsc::Sender<ProgressUpdate>,
-    cancel_flag: Arc<AtomicBool>,
+    cancel: &JobCancellation,
 ) -> Result<()> {
     let mut child = build_command(&url, &options)
         .spawn()
@@ -378,7 +378,7 @@ pub async fn start_download(
     });
 
     loop {
-        if cancel_flag.load(Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             kill_child(&mut child).await;
             if let Some(task) = &stderr_task {
                 task.abort();
@@ -398,7 +398,7 @@ pub async fn start_download(
         }
     }
 
-    if cancel_flag.load(Ordering::Relaxed) {
+    if cancel.is_cancelled() {
         kill_child(&mut child).await;
         if let Some(task) = &stderr_task {
             task.abort();

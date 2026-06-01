@@ -40,6 +40,16 @@ fn main() {
         }
     }
 
+    // Fall back to the user's persisted `output_dir` from
+    // `%APPDATA%/Rubix/config.toml` so cold launches remember where
+    // the last download went. CLI / context-menu args still win.
+    if output_dir.is_empty() {
+        let saved = config::AppConfig::load().output_dir;
+        if !saved.is_empty() {
+            output_dir = saved;
+        }
+    }
+
     let _ = INITIAL_URL.set(initial_url);
     let _ = INITIAL_OUTPUT_DIR.set(output_dir);
 

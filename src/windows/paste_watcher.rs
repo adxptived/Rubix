@@ -10,6 +10,7 @@
 mod imp {
     // Virtual-key codes (stable for letter-key positions across layouts).
     const VK_CONTROL: i32 = 0x11;
+    const VK_RMENU: i32 = 0xA5; // right Alt (AltGr)
     const VK_V: i32 = 0x56;
 
     extern "system" {
@@ -35,7 +36,11 @@ mod imp {
             let combo_down = unsafe {
                 let ctrl = (GetAsyncKeyState(VK_CONTROL) as u16 & 0x8000) != 0;
                 let v = (GetAsyncKeyState(VK_V) as u16 & 0x8000) != 0;
-                ctrl && v
+                // On layouts where AltGr sends Ctrl+Alt (e.g. German, Czech),
+                // pressing AltGr+V would trigger a false paste. Reject when
+                // the right Alt key (AltGr) is held.
+                let altgr = (GetAsyncKeyState(VK_RMENU) as u16 & 0x8000) != 0;
+                ctrl && v && !altgr
             };
 
             let triggered = combo_down && !self.combo_was_down;

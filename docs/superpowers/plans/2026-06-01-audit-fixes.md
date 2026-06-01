@@ -45,13 +45,13 @@
 
 - [ ] **Step 1:** Open `tests/audit_bugs.rs`, identify every test whose body is `std::fs::read_to_string(...).unwrap() && src.contains(...)`. These tests assert "the bug is still in the code" — they should be DELETED as each bug is fixed, not converted.
 
-- [ ] **Step 2:** Run `cargo test --test audit_bugs`. Expected: 56 pass.
+- [x] **Step 2:** Run `cargo test --test audit_bugs`. Expected: 56 pass.
 
-- [ ] **Step 3:** Leave only the **behavior** tests (the ones exercising real helpers like `parse_progress_line_for_test`, `format_bytes_local`, `current_link_sim`, etc.) and the **smoke** tests for behaviors we want to lock down (e.g. `audit_url_with_userinfo_is_rejected` is real).
+- [x] **Step 3:** Leave only the **behavior** tests (the ones exercising real helpers like `parse_progress_line_for_test`, `format_bytes_local`, `current_link_sim`, etc.) and the **smoke** tests for behaviors we want to lock down (e.g. `audit_url_with_userinfo_is_rejected` is real).
 
-- [ ] **Step 4:** Add a `// AUDIT: To be deleted when bug N is fixed.` comment on each grep test that is pinned to a known bug.
+- [x] **Step 4:** Add a `// AUDIT: To be deleted when bug N is fixed.` comment on each grep test that is pinned to a known bug.
 
-- [ ] **Step 5:** Run `cargo test`. Expected: 109 pass.
+- [x] **Step 5:** Run `cargo test`. Expected: 109 pass.
 
 - [ ] **Step 6:** Commit.
 
@@ -825,7 +825,7 @@ git commit -m "feat(ui): retry button on failed/cancelled queue rows"
 **Files:**
 - Modify: `src/queue.rs:189-193` (`next_queued_job`)
 
-- [ ] **Step 1:** Tighten the function:
+- [x] **Step 1:** Tighten the function.
 
 ```rust
 pub fn next_queued_job(jobs: &[DownloadJob]) -> Option<u64> {
@@ -835,13 +835,13 @@ pub fn next_queued_job(jobs: &[DownloadJob]) -> Option<u64> {
 }
 ```
 
-- [ ] **Step 2:** Add a new `auto_continue: bool` setting in `config.rs` (default `false`) that, when true, includes `Ready` jobs. Wire it through.
+- [x] **Step 2:** Add a new `auto_continue: bool` setting in `config.rs` (default `false`) that, when true, includes `Ready` jobs. Wire it through.
 
-- [ ] **Step 3:** Update `tests/audit_bugs.rs::audit_next_queued_job_picks_ready_jobs` to assert the new behavior.
+- [x] **Step 3:** Update `tests/audit_bugs.rs::audit_next_queued_job_picks_ready_jobs` to assert the new behavior.
 
-- [ ] **Step 4:** Run `cargo test`. Expected: green.
+- [x] **Step 4:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 5:** Commit.
+- [x] **Step 5:** Commit.
 
 ```bash
 git add src/queue.rs src/config.rs src/app.rs tests/audit_bugs.rs
@@ -856,17 +856,17 @@ git commit -m "fix(queue): next_queued_job only picks Queued, not Ready (opt-in 
 - Modify: `src/windows/context_menu.rs` (add a second registration under `*` for arbitrary files)
 - Test: `src/windows/context_menu.rs::tests`
 
-- [ ] **Step 1:** Add a new function `register_file_context_menu()` that writes to `Software\Classes\*\shell\YTDownloader`. Call it from `register_context_menu()`.
+- [x] **Step 1:** Add a new function `register_file_context_menu()` that writes to `Software\Classes\*\shell\YTDownloader`. Call it from `register_context_menu()`.
 
-- [ ] **Step 2:** Update `unregister_context_menu` to clean both keys.
+- [x] **Step 2:** Update `unregister_context_menu` to clean both keys.
 
-- [ ] **Step 3:** Add a unit test that checks the source contains both keys.
+- [x] **Step 3:** Add a unit test that checks the source contains both keys.
 
-- [ ] **Step 4:** Update `tests/audit_bugs.rs::audit_context_menu_only_on_directory_background`.
+- [x] **Step 4:** Update `tests/audit_bugs.rs::audit_context_menu_only_on_directory_background`.
 
-- [ ] **Step 5:** Run `cargo test`. Expected: green.
+- [x] **Step 5:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 6:** Commit.
+- [x] **Step 6:** Commit.
 
 ```bash
 git add src/windows/context_menu.rs tests/audit_bugs.rs
@@ -883,7 +883,7 @@ git commit -m "feat(windows): context menu registered for files too"
 - Modify: `src/app.rs` (read/write output_dir)
 - Test: `tests/config_persistence.rs`
 
-- [ ] **Step 1:** Create `src/config.rs`:
+- [x] **Step 1:** Create `src/config.rs`:
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -915,13 +915,13 @@ pub fn save(cfg: &AppConfig) -> std::io::Result<()> {
 }
 ```
 
-- [ ] **Step 2:** Add `toml = "0.8"` to `Cargo.toml`.
+- [x] **Step 2:** Add `toml = "0.8"` to `Cargo.toml`.
 
-- [ ] **Step 3:** In `main.rs`, load the config and apply `output_dir` to the initial output directory.
+- [x] **Step 3:** In `main.rs`, load the config and apply `output_dir` to the initial output directory.
 
-- [ ] **Step 4:** In `app.rs`, write the config whenever the user changes the output directory.
+- [x] **Step 4:** In `app.rs`, write the config whenever the user changes the output directory.
 
-- [ ] **Step 5:** Add `tests/config_persistence.rs`:
+- [x] **Step 5:** Add `tests/config_persistence.rs`:
 
 ```rust
 #[test]
@@ -934,11 +934,11 @@ fn config_round_trip() {
 }
 ```
 
-- [ ] **Step 6:** Update `tests/audit_bugs.rs::audit_default_output_dir_is_cwd` to assert the fix.
+- [x] **Step 6:** Update `tests/audit_bugs.rs::audit_default_output_dir_is_cwd` to assert the fix.
 
-- [ ] **Step 7:** Run `cargo test`. Expected: green.
+- [x] **Step 7:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 8:** Commit.
+- [x] **Step 8:** Commit.
 
 ```bash
 git add src/config.rs src/main.rs src/app.rs Cargo.toml tests/config_persistence.rs tests/audit_bugs.rs
@@ -955,7 +955,7 @@ git commit -m "feat(config): persist output_dir and theme across launches"
 - Modify: `src/util.rs:40-62`
 - Test: `src/util.rs::tests::durations`
 
-- [ ] **Step 1:** Add a guard at the top:
+- [x] **Step 1:** Add a guard at the top:
 
 ```rust
 pub fn format_duration(seconds: f64) -> String {
@@ -966,7 +966,7 @@ pub fn format_duration(seconds: f64) -> String {
 }
 ```
 
-- [ ] **Step 2:** Add unit tests:
+- [x] **Step 2:** Add unit tests:
 
 ```rust
 #[test]
@@ -977,11 +977,11 @@ fn duration_handles_infinity() { assert_eq!(format_duration(f64::INFINITY), "—
 fn duration_handles_negative() { assert_eq!(format_duration(-1.0), "—"); }
 ```
 
-- [ ] **Step 3:** Update `tests/audit_bugs.rs::audit_format_duration_subsecond_clamped_to_zero` to assert the fix.
+- [x] **Step 3:** Update `tests/audit_bugs.rs::audit_format_duration_subsecond_clamped_to_zero` to assert the fix.
 
-- [ ] **Step 4:** Run `cargo test`. Expected: green.
+- [x] **Step 4:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 5:** Commit.
+- [x] **Step 5:** Commit.
 
 ```bash
 git add src/util.rs tests/audit_bugs.rs
@@ -996,7 +996,7 @@ git commit -m "fix(util): format_duration returns '—' for non-finite or negati
 - Modify: `src/windows/paste_watcher.rs:33-44`
 - Test: `src/util.rs::tests::paste_shortcut_*`
 
-- [ ] **Step 1:** Add a check for `VK_RMENU`:
+- [x] **Step 1:** Add a check for `VK_RMENU`:
 
 ```rust
 const VK_RMENU: i32 = 0xA5;
@@ -1005,7 +1005,7 @@ let altgr = (GetAsyncKeyState(VK_RMENU) as u16 & 0x8000) != 0;
 let ctrl = (GetAsyncKeyState(VK_CONTROL) as u16 & 0x8000) != 0 && !altgr;
 ```
 
-- [ ] **Step 2:** Add a unit test for the new behavior (logic-only; the actual Win32 call is gated on `#[cfg(windows)]`). Mirror the test in a helper that takes the boolean inputs:
+- [x] **Step 2:** Add a unit test for the new behavior (logic-only; the actual Win32 call is gated on `#[cfg(windows)]`). Mirror the test in a helper that takes the boolean inputs:
 
 ```rust
 #[cfg(test)]
@@ -1014,11 +1014,11 @@ fn should_trigger(ctrl: bool, altgr: bool, v: bool) -> bool {
 }
 ```
 
-- [ ] **Step 3:** Update `tests/audit_bugs.rs::audit_paste_shortcut_can_fire_on_altgr_layouts` to assert `VK_RMENU` is now in the source.
+- [x] **Step 3:** Update `tests/audit_bugs.rs::audit_paste_shortcut_can_fire_on_altgr_layouts` to assert `VK_RMENU` is now in the source.
 
-- [ ] **Step 4:** Run `cargo test`. Expected: green.
+- [x] **Step 4:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 5:** Commit.
+- [x] **Step 5:** Commit.
 
 ```bash
 git add src/windows/paste_watcher.rs tests/audit_bugs.rs
@@ -1034,7 +1034,7 @@ git commit -m "fix(windows): paste_watcher ignores AltGr+V (Polish/German layout
 - Modify: `src/core/download.rs` (call the helper; reject bad input)
 - Test: `src/ui/options.rs::tests`
 
-- [ ] **Step 1:** Add to `src/ui/options.rs`:
+- [x] **Step 1:** Add to `src/ui/options.rs`:
 
 ```rust
 pub fn validate_sections(s: &str) -> Result<(), String> {
@@ -1044,15 +1044,15 @@ pub fn validate_sections(s: &str) -> Result<(), String> {
 }
 ```
 
-- [ ] **Step 2:** In `core/download.rs`, reject the download if `validate_sections` fails and surface the error to the user.
+- [x] **Step 2:** In `core/download.rs`, reject the download if `validate_sections` fails and surface the error to the user.
 
-- [ ] **Step 3:** Add unit tests.
+- [x] **Step 3:** Add unit tests.
 
-- [ ] **Step 4:** Update `tests/audit_bugs.rs::audit_download_sections_unvalidated`.
+- [x] **Step 4:** Update `tests/audit_bugs.rs::audit_download_sections_unvalidated`.
 
-- [ ] **Step 5:** Run `cargo test`. Expected: green.
+- [x] **Step 5:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 6:** Commit.
+- [x] **Step 6:** Commit.
 
 ```bash
 git add src/ui/options.rs src/core/download.rs tests/audit_bugs.rs
@@ -1067,7 +1067,7 @@ git commit -m "feat(download): validate download_sections before passing to yt-d
 - Modify: `src/core/binaries.rs` (new `arch_of(path: &Path) -> Option<&'static str>`)
 - Test: `src/core/binaries.rs::tests`
 
-- [ ] **Step 1:** Implement a minimal PE arch check. Read the first 64 bytes of the file; look for the `PE\0\0` signature at offset 0x3C; parse `Machine` (offset 4 in COFF header): 0x8664 = x64, 0x14C = x86.
+- [x] **Step 1:** Implement a minimal PE arch check. Read the first 64 bytes of the file; look for the `PE\0\0` signature at offset 0x3C; parse `Machine` (offset 4 in COFF header): 0x8664 = x64, 0x14C = x86.
 
 ```rust
 pub fn arch_of(path: &Path) -> Option<&'static str> {
@@ -1085,9 +1085,9 @@ pub fn arch_of(path: &Path) -> Option<&'static str> {
 }
 ```
 
-- [ ] **Step 2:** In `BinaryHealth::check`, call `arch_of` on each bundled binary and warn if architectures don't match (x64 yt-dlp + x86 ffmpeg is a common pitfall).
+- [x] **Step 2:** In `BinaryHealth::check`, call `arch_of` on each bundled binary and warn if architectures don't match (x64 yt-dlp + x86 ffmpeg is a common pitfall).
 
-- [ ] **Step 3:** Add a test (with a dummy file):
+- [x] **Step 3:** Add a test (with a dummy file):
 
 ```rust
 #[test]
@@ -1099,11 +1099,11 @@ fn arch_of_returns_none_for_non_pe() {
 }
 ```
 
-- [ ] **Step 4:** Update `tests/audit_bugs.rs::audit_no_bitness_check_for_binaries`.
+- [x] **Step 4:** Update `tests/audit_bugs.rs::audit_no_bitness_check_for_binaries`.
 
-- [ ] **Step 5:** Run `cargo test`. Expected: green.
+- [x] **Step 5:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 6:** Commit.
+- [x] **Step 6:** Commit.
 
 ```bash
 git add src/core/binaries.rs tests/audit_bugs.rs
@@ -1119,13 +1119,13 @@ git commit -m "feat(binaries): arch probe for bundled yt-dlp/ffmpeg"
 - Modify: `src/app.rs` (call it via `use_future`)
 - Test: behavior test (move the call to a future; assert first paint is not blocked).
 
-- [ ] **Step 1:** Refactor `BinaryHealth::check` to take an `&Path` and run the work on a blocking thread. Replace the sync version in app.rs with `use_future` that awaits the result and sets the signal.
+- [x] **Step 1:** Refactor `BinaryHealth::check` to take an `&Path` and run the work on a blocking thread. Replace the sync version in app.rs with `use_future` that awaits the result and sets the signal.
 
-- [ ] **Step 2:** Update the audit grep test to assert the new pattern.
+- [x] **Step 2:** Update the audit grep test to assert the new pattern.
 
-- [ ] **Step 3:** Run `cargo test`. Expected: green.
+- [x] **Step 3:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 4:** Commit.
+- [x] **Step 4:** Commit.
 
 ```bash
 git add src/queue.rs src/app.rs tests/audit_bugs.rs
@@ -1141,15 +1141,15 @@ git commit -m "perf(binaries): BinaryHealth::check runs off the main thread"
 - Modify: `src/app.rs` (call `show_preview` with the active metadata)
 - Test: `src/ui/preview.rs::tests` (new)
 
-- [ ] **Step 1:** Implement `show_preview(meta: &VideoMetadata, options: &DownloadOptions) -> Element` rendering a small modal: title, thumbnail, format selector, codec selector, embed toggles.
+- [x] **Step 1:** Implement `show_preview(meta: &VideoMetadata, options: &DownloadOptions) -> Element` rendering a small modal: title, thumbnail, format selector, codec selector, embed toggles.
 
-- [ ] **Step 2:** Wire it into `app.rs` as a modal that opens on a "Edit options" button.
+- [x] **Step 2:** Wire it into `app.rs` as a modal that opens on a "Edit options" button.
 
-- [ ] **Step 3:** Add a snapshot test using `dioxus::prelude::rsx` rendering and asserting key class names.
+- [x] **Step 3:** Add a snapshot test using `dioxus::prelude::rsx` rendering and asserting key class names.
 
-- [ ] **Step 4:** Run `cargo test`. Expected: green.
+- [x] **Step 4:** Run `cargo test`. Expected: green.
 
-- [ ] **Step 5:** Commit.
+- [x] **Step 5:** Commit.
 
 ```bash
 git add src/ui/preview.rs src/app.rs

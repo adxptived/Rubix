@@ -1,13 +1,11 @@
 use crate::clipboard::read_clipboard;
-use crate::core::download::{start_download, ProgressUpdate};
+use crate::core::download::{start_download, JobCancellation, ProgressUpdate};
 use crate::core::metadata::{fetch_metadata, VideoMetadata};
 use crate::queue::{BinaryHealth, DownloadJob, JobStatus};
 use crate::ui::options::{DownloadMode, DownloadOptions};
 use crate::util;
 use base64::Engine;
 use dioxus::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
@@ -40,6 +38,7 @@ pub enum AppMessage {
     DownloadProgress(u64, ProgressUpdate),
     DownloadComplete(u64),
     DownloadError(u64, String),
+    RetryJob(u64),
     AppUpdateChecked(Result<Option<String>, String>),
     YtDlpUpdated(Result<(), String>),
     BinaryHealthChecked(BinaryHealth),
@@ -184,7 +183,7 @@ fn start_download_task(
     url_val: String,
     options_val: DownloadOptions,
     tx: mpsc::Sender<AppMessage>,
-    cancel_flag: Arc<AtomicBool>,
+    cancel: JobCancellation,
     status: &mut Signal<AppStatus>,
     download: &mut Signal<DownloadState>,
 ) {
@@ -194,9 +193,10 @@ fn start_download_task(
         status: "Starting...".to_string(),
         ..Default::default()
     });
-    cancel_flag.store(false, Ordering::Relaxed);
+    cancel.reset();
     
     let tx_clone = tx.clone();
+    let cancel_for_dl = cancel.clone();
     
     tokio::spawn(async move {
         let (progress_tx, mut progress_rx) = mpsc::channel(32);
@@ -208,7 +208,7 @@ fn start_download_task(
             }
         });
 
-        match start_download(url_val, options_val, progress_tx, cancel_flag).await {
+        match start_download(url_val, options_val, progress_tx, &cancel_for_dl).await {
             Ok(_) => {
                 let _ = tx_clone.send(AppMessage::DownloadComplete(job_id)).await;
             }
@@ -223,15 +223,14 @@ fn begin_job_download(
     job_id: u64,
     mut jobs: Signal<Vec<DownloadJob>>,
     tx: mpsc::Sender<AppMessage>,
-    cancel_flag: Arc<AtomicBool>,
     mut status: Signal<AppStatus>,
     mut download: Signal<DownloadState>,
 ) {
-    let Some((job_url, job_options)) = jobs
+    let Some((job_url, job_options, job_cancel)) = jobs
         .read()
         .iter()
         .find(|job| job.id == job_id)
-        .map(|job| (job.url.clone(), job.options_for_download()))
+        .map(|job| (job.url.clone(), job.options_for_download(), job.cancel.clone()))
     else {
         return;
     };
@@ -244,7 +243,7 @@ fn begin_job_download(
         job_url,
         job_options,
         tx,
-        cancel_flag,
+        job_cancel,
         &mut status,
         &mut download,
     );
@@ -429,8 +428,6 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
         }
     });
 
-    let cancel_flag = use_hook(|| Arc::new(AtomicBool::new(false)));
-
     // Channel for background task communication
     let (tx, rx) = use_hook(|| {
         let (tx, rx) = mpsc::channel::<AppMessage>(32);
@@ -482,11 +479,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
 
     // Main event loop to receive background messages
     let tx_clone = tx.clone();
-    let cancel_for_messages = cancel_flag.clone();
     use_future(move || {
         let tx = tx_clone.clone();
         let rx = rx.clone();
-        let cancel_flag = cancel_for_messages.clone();
         async move {
             let rx = rx.borrow_mut().take();
             if let Some(mut rx) = rx {
@@ -559,7 +554,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                             let next_job_id = {
                                 let read = jobs.read();
-                                crate::queue::next_queued_job(&read)
+                                let auto = crate::config::AppConfig::load().auto_continue;
+                                crate::queue::next_queued_job(&read, auto)
                             };
                             if let Some(next_id) = next_job_id {
                                 active_job_id.set(Some(next_id));
@@ -567,7 +563,6 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     next_id,
                                     jobs,
                                     tx.clone(),
-                                    cancel_flag.clone(),
                                     status,
                                     download,
                                 );
@@ -584,6 +579,12 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             if *active_job_id.read() == Some(job_id) {
                                 status.set(AppStatus::Error(err));
                             }
+                        }
+                        AppMessage::RetryJob(job_id) => {
+                            if let Some(job) = jobs.write().iter_mut().find(|j| j.id == job_id) {
+                                job.reset_for_retry();
+                            }
+                            begin_job_download(job_id, jobs, tx.clone(), status, download);
                         }
                         AppMessage::AppUpdateChecked(res) => {
                             app_update.set(match res {
@@ -693,7 +694,6 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
 
     let on_download_click = {
         let tx = tx.clone();
-        let cancel_flag = cancel_flag.clone();
         move |_| {
             let Some(job_id) = *active_job_id.read() else { return };
             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
@@ -704,7 +704,6 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 job_id,
                 jobs,
                 tx.clone(),
-                cancel_flag.clone(),
                 status,
                 download,
             );
@@ -712,9 +711,12 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     };
 
     let on_cancel_click = {
-        let cancel_flag = cancel_flag.clone();
         move |_| {
-            cancel_flag.store(true, Ordering::Relaxed);
+            if let Some(job_id) = *active_job_id.read() {
+                if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id) {
+                    job.cancel.cancel();
+                }
+            }
             download.write().status = "Cancelling…".to_string();
         }
     };
@@ -982,7 +984,6 @@ fn current_link_value(url: &str, metadata: Option<&VideoMetadata>) -> String {
                                     let title = job.metadata.as_ref().map(|m| util::clamp_title(&m.title, 36)).unwrap_or_else(|| util::clamp_title(&job.url, 36));
                                     let selected_count = job.selected_or_all_playlist_items().len();
                                     let playlist_count = job.playlist_count();
-                                    let cancel_flag = cancel_flag.clone();
                                     rsx! {
                                         div {
                                             key: "{job_id}",
@@ -1027,7 +1028,9 @@ fn current_link_value(url: &str, metadata: Option<&VideoMetadata>) -> String {
                                                     evt.stop_propagation();
                                                     let is_active = *active_job_id.read() == Some(job_id);
                                                     if is_active {
-                                                        cancel_flag.store(true, Ordering::Relaxed);
+                                                        if let Some(job) = jobs.write().iter_mut().find(|j| j.id == job_id) {
+                                                            job.cancel.cancel();
+                                                        }
                                                         status.set(AppStatus::Idle);
                                                         url.set(String::new());
                                                         metadata.set(None);

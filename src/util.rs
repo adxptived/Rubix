@@ -108,16 +108,31 @@ pub fn watch_url(id: &str) -> String {
     format!("https://www.youtube.com/watch?v={}", id)
 }
 
+/// Build the current canonical YouTube URL for "open in browser".
+///
+/// Takes live values on every call so the result never goes stale.
+/// Prefers metadata's video id; falls back to extracting one from the
+/// URL; ultimately returns the raw URL if nothing else matches.
+pub fn current_link_value(url: &str, video_id: Option<&str>) -> String {
+    if let Some(id) = video_id {
+        return watch_url(id);
+    }
+    if let Some(id) = extract_youtube_id(url) {
+        return watch_url(&id);
+    }
+    url.to_string()
+}
+
 /// Human-readable duration like "1h 2m 3s".
 ///
-/// `NaN` and ±∞ are clamped to `0.0` so the rest of the function can
-/// stay branch-free and the UI never sees "NaNs" or "∞s" on screen.
+/// `NaN` and ±∞ are surfaced as `"—"` so the UI never sees
+/// "NaNs" or "∞s" on screen. Negative inputs are treated the same
+/// way — a "negative duration" is never meaningful here.
 pub fn format_duration(seconds: f64) -> String {
-    let safe = if seconds.is_finite() && seconds > 0.0 {
-        seconds
-    } else {
-        0.0
-    };
+    if !seconds.is_finite() || seconds < 0.0 {
+        return "\u{2014}".to_string();
+    }
+    let safe = if seconds > 0.0 { seconds } else { 0.0 };
     let s = safe as u64;
     let days = s / 86400;
     let hours = (s % 86400) / 3600;

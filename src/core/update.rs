@@ -82,7 +82,11 @@ pub async fn run_self_update(latest_version: &str) -> Result<()> {
     let download_url = format!(
         "https://github.com/{GITHUB_REPO}/releases/download/v{latest_version}/yt-downloader.exe"
     );
+    let checksum_url = format!(
+        "https://github.com/{GITHUB_REPO}/releases/download/v{latest_version}/yt-downloader.exe.sha256"
+    );
 
+    // Download the executable first
     let bytes = http_client()?
         .get(&download_url)
         .send()
@@ -94,11 +98,42 @@ pub async fn run_self_update(latest_version: &str) -> Result<()> {
         .await
         .context("failed to read downloaded bytes")?;
 
+    // Verify SHA256 checksum if available (non-fatal if checksum file missing)
+    if let Ok(response) = http_client()?
+        .get(&checksum_url)
+        .send()
+        .await
+    {
+        if let Ok(checksum_text) = response.text().await {
+            let expected = checksum_text.split_whitespace().next()
+                .context("empty checksum file")?
+                .to_ascii_lowercase();
+            
+            use sha2::{Sha256, Digest};
+            let mut hasher = Sha256::new();
+            hasher.update(&bytes);
+            let actual = format!("{:x}", hasher.finalize());
+            
+            anyhow::ensure!(
+                actual == expected,
+                "checksum mismatch: expected {}, got {}",
+                expected,
+                actual
+            );
+            tracing::info!("checksum verified for v{}", latest_version);
+        }
+    } else {
+        tracing::warn!("could not fetch checksum for v{}, skipping verification", latest_version);
+    }
+
     let current_exe = std::env::current_exe().context("cannot locate current exe")?;
     let new_exe = current_exe.with_extension("new");
     std::fs::write(&new_exe, &bytes).context("failed to write new exe")?;
 
-    swap_and_restart(&current_exe, &new_exe)
+    // Best-effort cleanup if swap fails
+    let result = swap_and_restart(&current_exe, &new_exe);
+    let _ = std::fs::remove_file(&new_exe);
+    result
 }
 
 /// Update the bundled `bin/yt-dlp.exe` in place using yt-dlp's own `-U`, or by
@@ -177,6 +212,9 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
         // back-off so transient "access denied" errors are absorbed.
         // After the rename (or after we give up) the `.new` file is
         // removed by the cleanup block below.
+        // 
+        // SECURITY: All path variables are properly quoted to prevent
+        // injection via special characters in file paths (&, |, ^, etc.)
         let script = format!(
             "@echo off\r\n\
              setlocal\r\n\
@@ -184,17 +222,19 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
              set NEW=\"{new}\"\r\n\
              set /a RETRIES=0\r\n\
              :retry\r\n\
-             del %CUR% 2>nul\r\n\
-             ren %NEW% %CUR:~1,-2%\r\n\
+             del \"%CUR%\" 2>nul\r\n\
+             ren \"%NEW%\" \"%CUR:~1,-1%\"\r\n\
              if errorlevel 1 (\r\n\
                set /a RETRIES+=1\r\n\
                if %RETRIES% LSS 10 (\r\n\
                  timeout /t 1 /nobreak >nul\r\n\
                  goto retry\r\n\
+               ) else (\r\n\
+                 exit /b 1\r\n\
                )\r\n\
              )\r\n\
-             if exist %NEW% del %NEW% 2>nul\r\n\
-             start \"\" %CUR:~1,-2%\r\n\
+             if exist \"%NEW%\" del \"%NEW%\" 2>nul\r\n\
+             start \"\" \"%CUR:~1,-1%\"\r\n\
              del \"%~f0\"\r\n\
              endlocal\r\n"
         );
