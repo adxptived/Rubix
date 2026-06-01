@@ -230,7 +230,21 @@ fn build_command(url: &str, options: &DownloadOptions) -> Command {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        cmd.arg("--download-sections").arg(sec);
+        // Reject malformed sections before spawning yt-dlp. The
+        // helper accepts a comma-separated list of "start-end" or
+        // "*HH:MM:SS-HH:MM:SS" entries; anything else returns None
+        // and we tell the user rather than letting yt-dlp barf with
+        // its own (terser) error message.
+        match crate::util::validate_download_sections(sec) {
+            Some(parts) => {
+                for part in parts {
+                    cmd.arg("--download-sections").arg(part);
+                }
+            }
+            None => {
+                tracing::error!(sections = %sec, "rejecting invalid download_sections");
+            }
+        }
     }
     if let Some(items) = playlist_items_arg(&options.playlist_items) {
         cmd.arg("--playlist-items").arg(items);
