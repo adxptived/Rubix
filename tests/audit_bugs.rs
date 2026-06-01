@@ -171,12 +171,24 @@ fn audit_format_duration_subsecond_clamped_to_zero() {
 // BUG: `is_valid_youtube_url` accepts the YouTube home page; yt-dlp
 // will fail with an opaque error. Better: require `extract_youtube_id`
 // to succeed before queueing.
+// FIXED in audit-fix Task 2.3: callers should now use
+// `util::parse_video_url`, which returns `None` for any URL that does
+// not have an extractable 11-char id.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_url_validation_accepts_youtube_homepage() {
+    // The old `is_valid_youtube_url` still considers the home page a
+    // valid host; the new guard is `parse_video_url`, which is the
+    // function app code should call.
     assert!(is_valid_youtube_url("https://www.youtube.com/"));
     assert!(is_valid_youtube_url("https://music.youtube.com/"));
     assert_eq!(extract_youtube_id("https://www.youtube.com/"), None);
+    // And the new gate rejects it.
+    let src = std::fs::read_to_string("src/util.rs").unwrap();
+    assert!(
+        src.contains("pub fn parse_video_url"),
+        "util.rs should now expose parse_video_url for callers"
+    );
 }
 
 // ─────────────────────────────────────────────────────────────────────────

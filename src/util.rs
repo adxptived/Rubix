@@ -2,6 +2,16 @@
 
 use std::sync::OnceLock;
 
+/// Like `is_valid_youtube_url`, but also requires an extractable 11-char id.
+/// This guards `yt-dlp` from being handed a home-page URL that *looks*
+/// valid but has no specific video to act on.
+pub fn parse_video_url(text: &str) -> Option<String> {
+    if !is_valid_youtube_url(text) {
+        return None;
+    }
+    extract_youtube_id(text)
+}
+
 /// Returns true if the given text looks like a valid YouTube URL.
 pub fn is_valid_youtube_url(text: &str) -> bool {
     let Ok(url) = url::Url::parse(text.trim()) else {
@@ -202,6 +212,19 @@ mod tests {
         ));
         assert!(!is_valid_youtube_url("just some text"));
         assert!(!is_valid_youtube_url(""));
+    }
+
+    #[test]
+    fn parse_video_url_rejects_homepage() {
+        // Host valid, but no extractable id — must NOT be accepted.
+        assert!(parse_video_url("https://www.youtube.com/").is_none());
+        assert!(parse_video_url("https://music.youtube.com/").is_none());
+        assert!(parse_video_url("https://www.youtube.com/feed/trending").is_none());
+        // Real video still works.
+        assert_eq!(
+            parse_video_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
     }
 
     #[test]
