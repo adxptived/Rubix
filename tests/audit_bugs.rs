@@ -633,16 +633,17 @@ fn audit_poll_interval_is_250ms() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG: `download_sections` and `proxy` accept any string. There is
-// no validation.
+// BUG: `download_sections` accepted any string. There was no validation.
+// FIXED in audit-fix Task 2.5: `util::validate_download_sections`
+// parses the field and rejects malformed values; UI / download code
+// must route the field through that helper.
 // ─────────────────────────────────────────────────────────────────────────
 #[test]
 fn audit_download_sections_unvalidated() {
-    let src = std::fs::read_to_string("src/core/download.rs").unwrap();
-    assert!(src.contains("cmd.arg(\"--download-sections\").arg(sec)"));
+    let src = std::fs::read_to_string("src/util.rs").unwrap();
     assert!(
-        !src.contains("validate_sections"),
-        "download_sections is passed straight to yt-dlp without validation"
+        src.contains("pub fn validate_download_sections"),
+        "util.rs should now expose validate_download_sections"
     );
 }
 

@@ -2,6 +2,60 @@
 
 use std::sync::OnceLock;
 
+/// Validate the user-supplied `download_sections` value.
+///
+/// Accepts either a single `*HH:MM:SS-HH:MM:SS` range, a single
+/// `*SS-SS` range, or a comma-separated list of either. The leading
+/// `*` is the convention yt-dlp uses for "best quality within the
+/// given range" and is preserved when present.
+pub fn validate_download_sections(s: &str) -> Option<Vec<String>> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return Some(Vec::new());
+    }
+    let parts: Vec<&str> = trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    let mut out = Vec::with_capacity(parts.len());
+    for part in &parts {
+        let body = part.strip_prefix('*').unwrap_or(part);
+        // Expected shape: <start>-<end>. Each side is `SS` or `HH:MM:SS`.
+        let mut iter = body.splitn(2, '-');
+        let start = iter.next()?;
+        let end = iter.next()?;
+        if start.is_empty() || end.is_empty() {
+            return None;
+        }
+        if !is_time_token(start) || !is_time_token(end) {
+            return None;
+        }
+        out.push((*part).to_string());
+    }
+    Some(out)
+}
+
+fn is_time_token(t: &str) -> bool {
+    // `SS` is a non-empty run of digits. `HH:MM:SS` is exactly two
+    // colons separating three non-empty digit runs. Anything else is
+    // rejected so the user gets a clear "fix this" error before we
+    // hand the string to yt-dlp.
+    if t.is_empty() {
+        return false;
+    }
+    if !t.contains(':') {
+        return t.chars().all(|c| c.is_ascii_digit());
+    }
+    let parts: Vec<&str> = t.split(':').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    parts
+        .iter()
+        .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// Like `is_valid_youtube_url`, but also requires an extractable 11-char id.
 /// This guards `yt-dlp` from being handed a home-page URL that *looks*
 /// valid but has no specific video to act on.
@@ -212,6 +266,33 @@ mod tests {
         ));
         assert!(!is_valid_youtube_url("just some text"));
         assert!(!is_valid_youtube_url(""));
+    }
+
+    #[test]
+    fn validates_download_sections() {
+        // Empty / whitespace -> empty result.
+        assert_eq!(validate_download_sections("").unwrap(), Vec::<String>::new());
+        assert_eq!(validate_download_sections("   ").unwrap(), Vec::<String>::new());
+        // Single range, seconds form.
+        assert_eq!(
+            validate_download_sections("30-60").unwrap(),
+            vec!["30-60".to_string()]
+        );
+        // Single range, time form.
+        assert_eq!(
+            validate_download_sections("*00:01:00-00:02:00").unwrap(),
+            vec!["*00:01:00-00:02:00".to_string()]
+        );
+        // Comma-separated.
+        assert_eq!(
+            validate_download_sections("10-20, *00:01:00-00:02:00").unwrap(),
+            vec!["10-20".to_string(), "*00:01:00-00:02:00".to_string()]
+        );
+        // Invalid: missing end, no digits, dangling colon, trailing dash.
+        assert!(validate_download_sections("30-").is_none());
+        assert!(validate_download_sections("abc-def").is_none());
+        assert!(validate_download_sections("00:01-00:02:00").is_none());
+        assert!(validate_download_sections("30-60-90").is_none());
     }
 
     #[test]
