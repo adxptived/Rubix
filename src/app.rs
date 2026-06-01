@@ -740,28 +740,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
         show_more_actions.set(false);
     };
 
-
-
-/// Build the current canonical YouTube URL for "open in browser".
-///
-/// Re-reads the URL and metadata signals on every call so a paste
-/// after the UI was built (or switching to a different job) does
-/// not produce a stale link.
-fn current_link_value(url: &str, metadata: Option<&VideoMetadata>) -> String {
-    if let Some(m) = metadata {
-        if let Some(id) = &m.id {
-            return util::watch_url(id);
-        }
-    }
-    if let Some(id) = util::extract_youtube_id(url) {
-        return util::watch_url(&id);
-    }
-    url.to_string()
-}
-
-
     let on_title_click = move |_| {
-        let _ = open::that(current_link_value(&url.read(), metadata.read().as_ref()));
+        let _ = open::that(util::current_link_value(&url.read(), metadata.read().as_ref().and_then(|m| m.id.as_deref())));
     };
 
     let on_thumb_click = move |_| {
@@ -1175,7 +1155,7 @@ fn current_link_value(url: &str, metadata: Option<&VideoMetadata>) -> String {
                         let thumb_saved = thumb_saved_to.read().is_some();
                         let thumb_badge_text = if thumb_saved { "✓  Saved — click to open" } else { "⬇  Click to save preview" };
                         
-                        let current_link_val = current_link_value(&url.read(), Some(&meta));
+                        let current_link_val = util::current_link_value(&url.read(), meta.id.as_deref());
                         
                         let opts_read = options.read();
                         let mode = opts_read.mode.clone();
