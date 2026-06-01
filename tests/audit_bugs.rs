@@ -36,25 +36,12 @@ fn audit_documentation_drift_egui_vs_dioxus() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// BUG 2: `src/theme.rs` uses `eframe::egui` and is NEVER declared in
-// main.rs (`mod theme;` is missing). It is dead code that would fail
+// BUG 2: `src/theme.rs` used `eframe::egui` and was NEVER declared in
+// main.rs (`mod theme;` was missing). It was dead code that would fail
 // to compile if `mod theme;` were added, because `eframe`/`egui` are
 // not in Cargo.toml.
+// FIXED in audit-fix Task 1.2: src/theme.rs deleted.
 // ─────────────────────────────────────────────────────────────────────────
-#[test]
-fn audit_theme_module_is_dead_code() {
-    let main_src = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
-    assert!(
-        !main_src.contains("mod theme"),
-        "main.rs does not include `mod theme;` — theme.rs is dead code"
-    );
-
-    let theme_src = std::fs::read_to_string("src/theme.rs").expect("src/theme.rs");
-    assert!(
-        theme_src.contains("use eframe::egui") || theme_src.contains("eframe::egui"),
-        "theme.rs still imports the unused `eframe::egui` crate"
-    );
-}
 
 // ─────────────────────────────────────────────────────────────────────────
 // BUG 3: `app::current_link` is a closure that captures the *current*
