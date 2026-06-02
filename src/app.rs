@@ -85,7 +85,7 @@ fn trigger_fetch(
 ) {
     if util::parse_youtube_url(&url_val).is_none() {
         status.set(AppStatus::Error(
-            "Please enter a valid YouTube video or playlist link.".to_string(),
+            rubix::i18n::t("invalid_url").to_string(),
         ));
         return;
     }
@@ -768,7 +768,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 let title = job.metadata.as_ref().map(|m| m.title.clone()).unwrap_or_else(|| "Video".to_string());
                                 std::thread::spawn(move || {
                                     let _ = notify_rust::Notification::new()
-                                        .summary("Download complete")
+                                        .summary(rubix::i18n::t("notification_complete"))
                                         .body(&title)
                                         .timeout(notify_rust::Timeout::Milliseconds(5000))
                                         .show();
@@ -1706,8 +1706,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     AppStatus::Idle => rsx! {
                         div {
                             class: "idle-state",
-                            div { class: "idle-title", "Ready to download" }
-                            div { class: "idle-subtitle", "Paste a YouTube video or playlist link above" }
+                            div { class: "idle-title", {rubix::i18n::t("ready_to_download")} }
+                            div { class: "idle-subtitle", {rubix::i18n::t("paste_hint")} }
                             div {
                                 class: "shortcut-hints",
                                 div {
@@ -1732,7 +1732,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         div {
                             class: "spinner-container",
                             div { class: "spinner" }
-                            div { class: "fetching-title", "Fetching metadata…" }
+                            div { class: "fetching-title", {rubix::i18n::t("fetching_metadata")} }
                             div { class: "fetching-url", "{util::clamp_title(&url.read(), 48)}" }
                             button {
                                 class: "btn",
@@ -2434,7 +2434,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 class: "btn",
                                 style: "margin-top: 6px;",
                                 onclick: on_reset_click,
-                                "Download another"
+                                {rubix::i18n::t("download_another")}
                             }
                         }
                     },
@@ -2442,7 +2442,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         div {
                             class: "error-state",
                             div { class: "error-icon", "⚠" }
-                            div { class: "error-title", "Something went wrong" }
+                            div { class: "error-title", {rubix::i18n::t("something_went_wrong")} }
                             div { class: "error-msg", "{err_msg}" }
                             button {
                                 class: "btn btn-large",

@@ -5,6 +5,7 @@
 pub mod app_state;
 pub mod config;
 pub mod core;
+pub mod i18n;
 pub mod queue;
 pub mod ui;
 pub mod util;

@@ -82,6 +82,19 @@ pub fn SettingsModal(
                             }
                         }
                     }
+                    div {
+                        class: "settings-row",
+                        span { class: "settings-label", "Language" }
+                        select {
+                            class: "select-dropdown",
+                            onchange: move |evt| {
+                                let lang = evt.value();
+                                crate::i18n::init(Some(lang));
+                            },
+                            option { value: "en", selected: crate::i18n::current() == crate::i18n::Language::En, "English" }
+                            option { value: "ru", selected: crate::i18n::current() == crate::i18n::Language::Ru, "Русский" }
+                        }
+                    }
 
                     div { class: "settings-divider" }
 

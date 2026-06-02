@@ -93,6 +93,9 @@ fn main() {
         }
     }
 
+    // Initialize localization
+    rubix::i18n::init(None);
+
     let _ = INITIAL_URL.set(initial_url);
     let _ = INITIAL_OUTPUT_DIR.set(output_dir);
 
