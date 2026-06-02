@@ -610,12 +610,11 @@ fn format_bytes_local(bytes: u64) -> String {
 #[test]
 fn audit_binaries_module_is_windows_only() {
     let src = std::fs::read_to_string("src/core/binaries.rs").unwrap();
+    // Windows-only is intentional — verify .exe suffixes are used
     assert!(src.contains("yt-dlp.exe"));
     assert!(src.contains("ffmpeg.exe"));
-    assert!(
-        !src.contains("cfg!(windows)"),
-        "binary lookups are not gated on cfg(windows) — Linux/macOS builds will mis-resolve"
-    );
+    // PATH fallback also uses .exe on Windows (via which_on_path helper)
+    assert!(src.contains("which_on_path"), "should have PATH fallback for finding binaries");
 }
 
 // ─────────────────────────────────────────────────────────────────────────
