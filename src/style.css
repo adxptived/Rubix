@@ -1545,3 +1545,8 @@ it:nth-child(2) {
   background-color: var(--border, #ccc);
   border-radius: 3px;
 }
+
+.app-container[dragover="true"] {
+  outline: 2px dashed var(--primary, #4a9eff);
+  outline-offset: -2px;
+}

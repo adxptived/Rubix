@@ -1141,6 +1141,39 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     }
                 }
             },
+            ondragover: move |evt: Event<DragData>| {
+                evt.prevent_default();
+            },
+            ondrop: {
+                let tx = tx.clone();
+                move |evt: Event<DragData>| {
+                    evt.prevent_default();
+                    // Read clipboard after drop — WebView2 drag-and-drop of text URLs
+                    // doesn't expose the dropped text via DragData, but the URL is
+                    // typically in the clipboard after a drag from a browser.
+                    if let Some(text) = read_clipboard() {
+                        let text = text.trim().to_string();
+                        if util::parse_video_url(&text).is_some() {
+                            url.set(text.clone());
+                            queue_and_fetch_url(
+                                text,
+                                tx.clone(),
+                                status,
+                                metadata,
+                                thumbnail_base64,
+                                thumbnail_bytes,
+                                thumb_saved_to,
+                                show_playlist,
+                                jobs,
+                                active_job_id,
+                                next_job_id,
+                                show_more_actions,
+                                options,
+                            );
+                        }
+                    }
+                }
+            },
 
             // Header bar
             header {
@@ -2159,6 +2192,96 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             class: if options.read().embed_thumbnail { "toggle-switch active" } else { "toggle-switch" },
                                             div { class: "toggle-knob" }
                                         }
+                                    }
+                                }
+
+                                // Post-download action
+                                div {
+                                    class: "settings-row",
+                                    div {
+                                        class: "settings-info",
+                                        span { class: "settings-label", "After download" }
+                                        span { class: "settings-desc", "Action when download completes" }
+                                    }
+                                    select {
+                                        class: "select-dropdown",
+                                        value: "{config.read().post_download_action.clone()}",
+                                        onchange: move |evt| {
+                                            config.write().post_download_action = evt.value();
+                                        },
+                                        option { value: "none", "Do nothing" }
+                                        option { value: "open_file", "Open file" }
+                                        option { value: "open_folder", "Open folder" }
+                                    }
+                                }
+
+                                // Auto-continue toggle
+                                div {
+                                    class: "settings-row",
+                                    div {
+                                        class: "settings-info",
+                                        span { class: "settings-label", "Auto-continue" }
+                                        span { class: "settings-desc", "Automatically start next queued download" }
+                                    }
+                                    div {
+                                        class: "toggle-container",
+                                        onclick: move |_| {
+                                            let val = config.read().auto_continue;
+                                            config.write().auto_continue = !val;
+                                        },
+                                        div {
+                                            class: if config.read().auto_continue { "toggle-switch active" } else { "toggle-switch" },
+                                            div { class: "toggle-knob" }
+                                        }
+                                    }
+                                }
+
+                                // Concurrent downloads
+                                div {
+                                    class: "settings-row",
+                                    div {
+                                        class: "settings-info",
+                                        span { class: "settings-label", "Concurrent downloads" }
+                                        span { class: "settings-desc", "Maximum parallel downloads (1-5)" }
+                                    }
+                                    select {
+                                        class: "select-dropdown",
+                                        value: "{config.read().max_concurrent_downloads.to_string()}",
+                                        onchange: move |evt| {
+                                            if let Ok(n) = evt.value().parse::<usize>() {
+                                                config.write().max_concurrent_downloads = n.clamp(1, 5);
+                                            }
+                                        },
+                                        option { value: "1", "1" }
+                                        option { value: "2", "2" }
+                                        option { value: "3", "3" }
+                                        option { value: "4", "4" }
+                                        option { value: "5", "5" }
+                                    }
+                                }
+
+                                // Max retries
+                                div {
+                                    class: "settings-row",
+                                    div {
+                                        class: "settings-info",
+                                        span { class: "settings-label", "Max retries" }
+                                        span { class: "settings-desc", "Automatic retries on failure (0-5)" }
+                                    }
+                                    select {
+                                        class: "select-dropdown",
+                                        value: "{config.read().max_retries.to_string()}",
+                                        onchange: move |evt| {
+                                            if let Ok(n) = evt.value().parse::<u32>() {
+                                                config.write().max_retries = n.clamp(0, 5);
+                                            }
+                                        },
+                                        option { value: "0", "0 (disabled)" }
+                                        option { value: "1", "1" }
+                                        option { value: "2", "2" }
+                                        option { value: "3", "3" }
+                                        option { value: "4", "4" }
+                                        option { value: "5", "5" }
                                     }
                                 }
 
