@@ -1494,6 +1494,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         let playlist_count = job.playlist_count();
                                         let tx_for_retry = tx.clone();
                                         let tx_redownload = tx.clone();
+                                        let tx_for_click = tx.clone();
                                         rsx! {
                                             div {
                                                 key: "{job_id}",
@@ -1524,11 +1525,34 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                             JobStatus::Fetching => AppStatus::Fetching,
                                                             JobStatus::Ready => AppStatus::Ready,
                                                             JobStatus::Downloading => AppStatus::Downloading,
-                                                            JobStatus::Done => AppStatus::Done,
+                                                            // Show full Ready UI for Done jobs so user can
+                                                            // change options and re-download
+                                                            JobStatus::Done => AppStatus::Ready,
                                                             JobStatus::Failed => AppStatus::Error(job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
                                                             JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
                                                             JobStatus::Paused => AppStatus::Downloading,
                                                         });
+                                                        // Re-fetch metadata if stored metadata is incomplete
+                                                        // (e.g. history items only have title, no formats)
+                                                        if job.status == JobStatus::Done {
+                                                            let has_formats = job.metadata.as_ref()
+                                                                .and_then(|m| m.formats.as_ref())
+                                                                .map(|f| !f.is_empty())
+                                                                .unwrap_or(false);
+                                                            if !has_formats {
+                                                                trigger_fetch(
+                                                                    job_id,
+                                                                    job.url.clone(),
+                                                                    tx_for_click.clone(),
+                                                                    &mut status,
+                                                                    &mut metadata,
+                                                                    &mut thumbnail_base64,
+                                                                    &mut thumbnail_bytes,
+                                                                    &mut thumb_saved_to,
+                                                                    &mut show_playlist,
+                                                                );
+                                                            }
+                                                        }
                                                     }
                                                 },
                                                 div { class: format!("queue-status-dot {}", status_class) }
