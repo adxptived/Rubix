@@ -302,7 +302,23 @@ pub fn load_history() -> Vec<HistoryEntry> {
     }
 }
 
+static LAST_HISTORY_SAVE: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+
+const HISTORY_SAVE_DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub fn save_history(jobs: &[DownloadJob]) {
+    // Debounce: skip if last save was less than 3 seconds ago
+    {
+        let mut last = LAST_HISTORY_SAVE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(instant) = *last {
+            if instant.elapsed() < HISTORY_SAVE_DEBOUNCE {
+                return;
+            }
+        }
+        *last = Some(std::time::Instant::now());
+    }
+
     let entries: Vec<HistoryEntry> = jobs
         .iter()
         .filter(|job| {

@@ -49,15 +49,14 @@ async fn fetch_playlist_thumbnail(tx: mpsc::Sender<AppMessage>, job_id: u64, met
 }
 
 fn thumbnail_candidates(url: &str, meta: Option<&VideoMetadata>) -> Vec<String> {
-    let mut urls: Vec<String> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut push = |u: String| {
-        if seen.insert(u.clone()) {
+    let mut urls: Vec<String> = Vec::with_capacity(5);
+    let push = |u: String, urls: &mut Vec<String>| {
+        if !urls.contains(&u) {
             urls.push(u);
         }
     };
     if let Some(meta_url) = meta.and_then(|m| m.thumbnail.as_ref()) {
-        push(meta_url.clone());
+        push(meta_url.clone(), &mut urls);
     }
     if let Some(video_id) = util::extract_youtube_id(url) {
         for suffix in [
@@ -66,7 +65,7 @@ fn thumbnail_candidates(url: &str, meta: Option<&VideoMetadata>) -> Vec<String> 
             "hqdefault.jpg",
             "mqdefault.jpg",
         ] {
-            push(format!("https://i.ytimg.com/vi/{video_id}/{suffix}"));
+            push(format!("https://i.ytimg.com/vi/{video_id}/{suffix}"), &mut urls);
         }
     }
     urls
@@ -359,13 +358,29 @@ fn queue_and_fetch_url(
     // as a single URL if no valid URLs are found.
     let urls = util::parse_batch_input(&url_val, Some(50));
     let urls = if urls.is_empty() {
-        // Fallback: maybe it's a single URL that parse_batch_input rejected
         if util::parse_video_url(&url_val).is_some() {
             vec![url_val.trim().to_string()]
         } else {
-            vec![url_val] // Let downstream validation handle it
+            vec![url_val]
         }
     } else {
+        // Check if input was truncated (more URLs than limit)
+        let total_valid = url_val
+            .lines()
+            .filter(|line| {
+                let t = line.trim();
+                !t.is_empty() && !t.starts_with('#') && util::extract_youtube_id(t).is_some()
+            })
+            .count();
+        if total_valid > urls.len() {
+            tracing::warn!(
+                total = total_valid,
+                loaded = urls.len(),
+                "batch input truncated: only first {} of {} URLs loaded",
+                urls.len(),
+                total_valid
+            );
+        }
         urls
     };
 

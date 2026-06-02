@@ -7,6 +7,19 @@ use std::time::Duration;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Constant-time string comparison for checksum verification.
+/// Prevents timing side-channel attacks by always comparing
+/// all bytes regardless of where a mismatch occurs.
+fn ct_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.bytes()
+        .zip(b.bytes())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
+}
+
 const GITHUB_REPO: &str = "adxptived/Rubix";
 const USER_AGENT: &str = "rubix-updater";
 
@@ -138,7 +151,7 @@ pub async fn run_self_update(latest_version: &str) -> Result<()> {
     let actual = format!("{:x}", hasher.finalize());
 
     anyhow::ensure!(
-        actual == expected,
+        ct_eq(&actual, &expected),
         "checksum mismatch: expected {expected}, got {actual}"
     );
     tracing::info!("checksum verified for v{}", latest_version);
@@ -202,7 +215,7 @@ async fn download_yt_dlp(dest: &Path) -> Result<()> {
     use sha2::Digest;
     let actual = format!("{:x}", sha2::Sha256::digest(&bytes));
     anyhow::ensure!(
-        actual == expected,
+        ct_eq(&actual, &expected),
         "yt-dlp checksum mismatch: expected {expected}, got {actual}"
     );
     tracing::info!("yt-dlp checksum verified");
