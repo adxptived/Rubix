@@ -1753,3 +1753,33 @@ it:nth-child(2) {
   text-align: right;
   flex-shrink: 0;
 }
+
+.already-downloaded-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  background: rgba(81, 188, 143, 0.12);
+  border: 1px solid rgba(81, 188, 143, 0.3);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #51bc8f;
+}
+
+.banner-btn {
+  background: rgba(81, 188, 143, 0.15);
+  border: 1px solid rgba(81, 188, 143, 0.3);
+  border-radius: 6px;
+  color: #51bc8f;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.banner-btn:hover {
+  background: rgba(81, 188, 143, 0.25);
+}

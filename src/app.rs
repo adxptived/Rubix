@@ -1359,7 +1359,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                             JobStatus::Fetching => AppStatus::Fetching,
                                                             JobStatus::Ready => AppStatus::Ready,
                                                             JobStatus::Downloading => AppStatus::Downloading,
-                                                            JobStatus::Done => AppStatus::Done,
+                                                            JobStatus::Done => AppStatus::Ready,
                                                             JobStatus::Failed => AppStatus::Error(job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
                                                             JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
                                                             JobStatus::Paused => AppStatus::Downloading,
@@ -1466,7 +1466,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                     JobStatus::Fetching => AppStatus::Fetching,
                                                                     JobStatus::Ready => AppStatus::Ready,
                                                                     JobStatus::Downloading => AppStatus::Downloading,
-                                                                    JobStatus::Done => AppStatus::Done,
+                                                                    JobStatus::Done => AppStatus::Ready,
                                                                     JobStatus::Failed => AppStatus::Error(next_job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
                                                                     JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
                                                                     JobStatus::Paused => AppStatus::Downloading,
@@ -1641,6 +1641,28 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         rsx! {
                             div {
                                 class: "ready-container",
+                                // Already downloaded banner
+                                {
+                                    let active_done = active_job_id.read()
+                                        .and_then(|id| jobs.read().iter().find(|j| j.id == id).map(|j| j.status == JobStatus::Done))
+                                        .unwrap_or(false);
+                                    if active_done {
+                                        let output_dir = options.read().output_dir.clone();
+                                        rsx! {
+                                            div {
+                                                class: "already-downloaded-banner",
+                                                span { "✔  File already downloaded" }
+                                                button {
+                                                    class: "banner-btn",
+                                                    onclick: move |_| { let _ = open::that(&output_dir); },
+                                                    "📂 Open folder"
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        rsx! {}
+                                    }
+                                }
                                 // Metadata Card
                                 div {
                                     class: "card metadata-hero",
