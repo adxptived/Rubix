@@ -141,16 +141,24 @@ fn format_eta(eta: f64) -> String {
 /// Rejects path traversal in both `output_dir` and `filename_template`
 /// so yt-dlp cannot be tricked into writing files outside the intended
 /// directory (e.g. via `../../etc` or absolute paths in the template).
+#[cfg(test)]
 fn output_template(options: &DownloadOptions) -> String {
+    output_template_with_suffix(options, "")
+}
+
+/// Build the yt-dlp output template with an optional suffix inserted
+/// before the extension. Used to auto-increment filenames when a file
+/// with the same name already exists (e.g. " (1)", " (2)").
+fn output_template_with_suffix(options: &DownloadOptions, suffix: &str) -> String {
     let template = if options.filename_template.is_empty() {
         "%(title)s.%(ext)s".to_string()
     } else {
         options.filename_template.clone()
     };
     let template = if template.contains("%(ext)s") {
-        template
+        template.replace(".%(ext)s", &format!("{suffix}.%(ext)s"))
     } else {
-        format!("{}.%(ext)s", template.trim_end_matches('.'))
+        format!("{}{suffix}.%(ext)s", template.trim_end_matches('.'))
     };
 
     // Reject traversal in the template's literal portion (the part
@@ -307,6 +315,7 @@ pub(crate) fn build_command_args(
     url: &str,
     options: &DownloadOptions,
     has_ffmpeg: bool,
+    filename_suffix: &str,
 ) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
 
@@ -325,12 +334,11 @@ pub(crate) fn build_command_args(
         "--no-abort-on-error".into(),
         "--continue".into(),
         "--no-warnings".into(),
-        "--force-overwrites".into(),
     ]);
 
     // Output template.
     args.push("-o".into());
-    args.push(output_template(options));
+    args.push(output_template_with_suffix(options, filename_suffix));
 
     // Embed metadata — requires ffmpeg.
     if options.embed_metadata && has_ffmpeg {
@@ -419,11 +427,15 @@ pub(crate) fn build_command_args(
 }
 
 /// Build the yt-dlp command with all selected options applied.
+/// Accepts an optional filename suffix for auto-incrementing
+/// duplicate filenames (e.g. " (1)", " (2)").
 ///
-/// Returns `None` if the bundled yt-dlp binary is not found — the
-/// caller must report this to the user rather than silently falling
-/// back to a PATH lookup.
-fn build_command(url: &str, options: &DownloadOptions) -> Option<Command> {
+/// Returns `None` if the yt-dlp binary is not found.
+fn build_command_with_suffix(
+    url: &str,
+    options: &DownloadOptions,
+    filename_suffix: &str,
+) -> Option<Command> {
     let yt_dlp_path = binaries::yt_dlp()?;
     let ffmpeg = binaries::ffmpeg();
     let has_ffmpeg = ffmpeg.is_some();
@@ -455,7 +467,7 @@ fn build_command(url: &str, options: &DownloadOptions) -> Option<Command> {
         tracing::warn!("ffmpeg not found — downloads will use single-file format (lower quality, no merge)");
     }
 
-    let args = build_command_args(url, options, has_ffmpeg);
+    let args = build_command_args(url, options, has_ffmpeg, filename_suffix);
     tracing::info!(
         yt_dlp = %yt_dlp_path.display(),
         args = ?args,
@@ -626,13 +638,92 @@ fn format_tail(tail: &[String]) -> String {
     }
 }
 
+/// Pre-flight check: predict the output filename and find the next
+/// available name if it already exists. Returns a suffix like " (1)"
+/// or "" if no conflict.
+async fn find_unique_suffix(url: &str, options: &DownloadOptions) -> String {
+    let Some(yt_dlp_path) = binaries::yt_dlp() else {
+        return String::new();
+    };
+
+    // Ask yt-dlp to predict the output filename using the base template
+    let template = output_template_with_suffix(options, "");
+    let mut cmd = tokio::process::Command::new(&yt_dlp_path);
+    cmd.args(["--print", "filename", "-o", &template, "--no-warnings", url])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let output = match tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        cmd.output(),
+    )
+    .await
+    {
+        Ok(Ok(output)) => output,
+        _ => return String::new(), // timeout or error — proceed without suffix
+    };
+
+    if !output.status.success() {
+        return String::new();
+    }
+
+    let predicted = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if predicted.is_empty() {
+        return String::new();
+    }
+
+    // Build full path: output_dir / predicted_filename
+    let dir = if options.output_dir.is_empty() {
+        ".".to_string()
+    } else {
+        options.output_dir.clone()
+    };
+    let full_path = std::path::Path::new(&dir).join(&predicted);
+
+    if !full_path.exists() {
+        return String::new(); // no conflict
+    }
+
+    // File exists — find next available (1), (2), etc.
+    let stem = full_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let ext = full_path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let parent = full_path.parent().unwrap_or(std::path::Path::new(&dir));
+
+    for i in 1..=999 {
+        let candidate = parent.join(format!("{stem} ({i}){ext}"));
+        if !candidate.exists() {
+            return format!(" ({i})");
+        }
+    }
+
+    String::new() // fallback — let yt-dlp handle it
+}
+
 pub async fn start_download(
     url: String,
     options: DownloadOptions,
     tx: mpsc::Sender<ProgressUpdate>,
     cancel: &JobCancellation,
 ) -> Result<()> {
-    let mut child = build_command(&url, &options)
+    // Pre-flight: check if output file already exists and auto-increment
+    let suffix = find_unique_suffix(&url, &options).await;
+    if !suffix.is_empty() {
+        tracing::info!(suffix = %suffix, "output file exists, using auto-increment suffix");
+    }
+
+    let mut child = build_command_with_suffix(&url, &options, &suffix)
         .context("yt-dlp not found — please update binaries in Settings")?
         .spawn()
         .context("failed to launch yt-dlp")?;
@@ -1004,7 +1095,7 @@ mod tests {
     #[test]
     fn build_args_video_and_audio_best_quality() {
         let opts = default_video_options();
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert!(has_flag(&args, "-f"));
         assert_eq!(
@@ -1025,7 +1116,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert!(has_flag(&args, "-x"), "audio-only must include -x");
         assert_eq!(flag_value(&args, "--audio-format"), Some("mp3"));
@@ -1049,7 +1140,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert!(has_flag(&args, "-f"));
         assert_eq!(flag_value(&args, "-f"), Some("bv*"));
@@ -1070,7 +1161,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert!(has_flag(&args, "--recode-video"));
         assert_eq!(flag_value(&args, "--recode-video"), Some("webm"));
@@ -1088,7 +1179,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert_eq!(
             flag_value(&args, "-f"),
@@ -1109,7 +1200,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert!(has_flag(&args, "--write-subs"));
         assert!(has_flag(&args, "--embed-subs"));
@@ -1127,7 +1218,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert_eq!(flag_value(&args, "--sub-langs"), Some("all"));
     }
@@ -1141,7 +1232,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(has_flag(&args, "--embed-metadata"));
 
         // Disabled:
@@ -1151,7 +1242,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args2 = build_command_args("https://youtube.com/watch?v=abc", &opts2, true);
+        let args2 = build_command_args("https://youtube.com/watch?v=abc", &opts2, true, "");
         assert!(!has_flag(&args2, "--embed-metadata"));
     }
 
@@ -1165,7 +1256,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert!(has_flag(&args, "--limit-rate"));
         assert_eq!(flag_value(&args, "--limit-rate"), Some("1.5M"));
@@ -1181,7 +1272,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(!has_flag(&args, "--limit-rate"));
     }
 
@@ -1195,7 +1286,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
 
         assert!(has_flag(&args, "--proxy"));
         assert_eq!(
@@ -1214,7 +1305,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(!has_flag(&args, "--proxy"));
     }
 
@@ -1222,7 +1313,7 @@ mod tests {
     #[test]
     fn build_args_always_includes_core_flags() {
         let opts = default_video_options();
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, false);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, false, "");
 
         assert!(has_flag(&args, "--newline"));
         assert!(has_flag(&args, "--progress-template"));
@@ -1242,7 +1333,7 @@ mod tests {
     fn build_args_url_is_last() {
         let opts = default_video_options();
         let url = "https://youtube.com/watch?v=test123";
-        let args = build_command_args(url, &opts, true);
+        let args = build_command_args(url, &opts, true, "");
         assert_eq!(args.last().map(|s| s.as_str()), Some(url));
     }
 
@@ -1256,7 +1347,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(has_flag(&args, "-o"));
         assert_eq!(
             flag_value(&args, "-o"),
@@ -1274,7 +1365,7 @@ mod tests {
             embed_metadata: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, false);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, false, "");
         assert!(
             has_flag(&args, "--embed-thumbnail"),
             "video mode should embed thumbnail even without ffmpeg"
@@ -1294,14 +1385,14 @@ mod tests {
         };
 
         // Without ffmpeg: must NOT include --embed-thumbnail.
-        let args_no_ffmpeg = build_command_args("https://youtube.com/watch?v=abc", &opts, false);
+        let args_no_ffmpeg = build_command_args("https://youtube.com/watch?v=abc", &opts, false, "");
         assert!(
             !has_flag(&args_no_ffmpeg, "--embed-thumbnail"),
             "audio-only without ffmpeg must not embed thumbnail"
         );
 
         // With ffmpeg: must include --embed-thumbnail.
-        let args_with_ffmpeg = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args_with_ffmpeg = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(
             has_flag(&args_with_ffmpeg, "--embed-thumbnail"),
             "audio-only with ffmpeg should embed thumbnail"
@@ -1318,7 +1409,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/playlist?list=PLtest", &opts, true);
+        let args = build_command_args("https://youtube.com/playlist?list=PLtest", &opts, true, "");
         assert!(has_flag(&args, "--playlist-items"));
         assert_eq!(flag_value(&args, "--playlist-items"), Some("1,3,5"));
     }
@@ -1333,7 +1424,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(has_flag(&args, "--download-sections"));
     }
 
@@ -1349,7 +1440,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(has_flag(&args, "--audio-quality"));
         assert_eq!(flag_value(&args, "--audio-quality"), Some("192K"));
     }
@@ -1366,7 +1457,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(
             !has_flag(&args, "--audio-quality"),
             "best audio quality should omit --audio-quality"
@@ -1430,7 +1521,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(!has_flag(&args, "--limit-rate"));
         assert!(!has_flag(&args, "--proxy"));
         assert!(!has_flag(&args, "--download-sections"));
@@ -1449,7 +1540,7 @@ mod tests {
             embed_thumbnail: false,
             ..Default::default()
         };
-        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=abc", &opts, true, "");
         assert!(!has_flag(&args, "--limit-rate"));
         assert!(!has_flag(&args, "--proxy"));
         assert!(!has_flag(&args, "--download-sections"));
@@ -1476,7 +1567,7 @@ mod tests {
             download_sections: None,
             playlist_items: vec![1, 2],
         };
-        let args = build_command_args("https://youtube.com/watch?v=all", &opts, true);
+        let args = build_command_args("https://youtube.com/watch?v=all", &opts, true, "");
 
         // Core flags
         assert!(has_flag(&args, "--newline"));
