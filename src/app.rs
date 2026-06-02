@@ -1368,7 +1368,18 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 },
                                                 div { class: format!("queue-status-dot {}", status_class) }
                                                 span { class: "queue-name", "{title}" }
-                                                span { class: format!("queue-status-badge {}", status_class), "{status_text}" }
+                                                if job.status == JobStatus::Downloading && job.progress.percent > 0.0 {
+                                                    div {
+                                                        class: "queue-progress",
+                                                        div {
+                                                            class: "queue-progress-bar",
+                                                            style: "width: {job.progress.percent:.0}%"
+                                                        }
+                                                    }
+                                                    span { class: "queue-progress-text", "{job.progress.percent:.0}%" }
+                                                } else {
+                                                    span { class: format!("queue-status-badge {}", status_class), "{status_text}" }
+                                                }
                                                 if playlist_count > 0 {
                                                     span { class: "queue-count", "{selected_count}/{playlist_count}" }
                                                 }
@@ -1482,6 +1493,49 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 }
                             }
                         }
+                    }
+                }
+
+                // Parallel downloads overview (shown when 2+ jobs are downloading)
+                {
+                    let downloading_jobs: Vec<_> = jobs.read().iter()
+                        .filter(|j| j.status == JobStatus::Downloading)
+                        .map(|j| (j.id, j.metadata.as_ref().map(|m| util::clamp_title(&m.title, 30)).unwrap_or_else(|| util::clamp_title(&j.url, 30)), j.progress.percent, j.progress.speed.clone(), j.progress.eta.clone()))
+                        .collect();
+                    if downloading_jobs.len() >= 2 {
+                        rsx! {
+                            div {
+                                class: "parallel-downloads",
+                                div { class: "parallel-header", "⬇ {downloading_jobs.len()} active downloads" }
+                                {
+                                    downloading_jobs.iter().map(|(jid, title, pct, speed, eta)| {
+                                        rsx! {
+                                            div {
+                                                key: "{jid}",
+                                                class: "parallel-card",
+                                                div { class: "parallel-title", "{title}" }
+                                                div {
+                                                    class: "parallel-bar-container",
+                                                    div { class: "parallel-bar", style: "width: {pct:.0}%" }
+                                                }
+                                                div {
+                                                    class: "parallel-stats",
+                                                    span { "{pct:.0}%" }
+                                                    if !speed.is_empty() {
+                                                        span { "{speed}" }
+                                                    }
+                                                    if !eta.is_empty() {
+                                                        span { "ETA {eta}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    })
+                                }
+                            }
+                        }
+                    } else {
+                        rsx! {}
                     }
                 }
 
