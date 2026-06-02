@@ -2,6 +2,7 @@
 //!
 //! The binary (`main.rs`) uses these same modules for the GUI.
 
+pub mod app_state;
 pub mod config;
 pub mod core;
 pub mod queue;

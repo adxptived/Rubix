@@ -1,10 +1,10 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
-mod app_state;
 mod clipboard;
 mod windows;
 
+use rubix::app_state;
 use rubix::config;
 use rubix::core;
 use rubix::queue;
