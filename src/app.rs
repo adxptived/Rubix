@@ -1,6 +1,6 @@
 use crate::app_state::{AppMessage, AppStatus, DownloadState, UpdateState};
 use crate::clipboard::{read_clipboard, write_clipboard};
-use crate::core::download::{start_download, JobCancellation};
+use crate::core::download::{start_download_with_title, JobCancellation};
 use crate::core::metadata::{fetch_metadata, VideoMetadata};
 use crate::queue::{load_history, save_history, BinaryHealth, DownloadJob, JobStatus};
 use crate::ui::options::{DownloadMode, DownloadOptions};
@@ -158,6 +158,7 @@ fn start_download_task(
     cancel: JobCancellation,
     status: &mut Signal<AppStatus>,
     download: &mut Signal<DownloadState>,
+    video_title: Option<String>,
 ) {
     status.set(AppStatus::Downloading);
     download.set(DownloadState {
@@ -182,7 +183,7 @@ fn start_download_task(
             }
         });
 
-        match start_download(url_val, options_val, progress_tx, &cancel_for_dl).await {
+        match start_download_with_title(url_val, options_val, progress_tx, &cancel_for_dl, video_title).await {
             Ok(_) => {
                 let _ = tx_clone.send(AppMessage::DownloadComplete(job_id)).await;
             }
@@ -202,12 +203,13 @@ fn begin_job_download(
     mut status: Signal<AppStatus>,
     mut download: Signal<DownloadState>,
 ) {
-    let Some((job_url, job_options, job_cancel)) =
+    let Some((job_url, job_options, job_cancel, job_title)) =
         jobs.read().iter().find(|job| job.id == job_id).map(|job| {
             (
                 job.url.clone(),
                 job.options_for_download(),
                 job.cancel.clone(),
+                job.metadata.as_ref().map(|m| m.title.clone()),
             )
         })
     else {
@@ -225,6 +227,7 @@ fn begin_job_download(
         job_cancel,
         &mut status,
         &mut download,
+        job_title,
     );
 }
 
@@ -264,6 +267,7 @@ fn start_next_if_available(
                         job.url.clone(),
                         job.options_for_download(),
                         job.cancel.clone(),
+                        job.metadata.as_ref().map(|m| m.title.clone()),
                     ))
                 } else {
                     None
@@ -273,7 +277,7 @@ fn start_next_if_available(
             }
         };
 
-        let Some((job_id, job_url, job_options, job_cancel)) = next else {
+        let Some((job_id, job_url, job_options, job_cancel, job_title)) = next else {
             break;
         };
         start_download_task(
@@ -284,6 +288,7 @@ fn start_next_if_available(
             job_cancel,
             &mut status,
             &mut download,
+            job_title,
         );
     }
 }
@@ -1191,23 +1196,26 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         div { class: if dots_lit >= 3 { "header-dot lit" } else { "header-dot" } }
                     }
                 }
-                button {
-                    class: if *show_queue.read() { "settings-trigger active" } else { "settings-trigger" },
-                    title: "Queue & history",
-                    onclick: move |_| {
-                        let next_val = !*show_queue.read();
-                        show_queue.set(next_val);
-                    },
-                    "☰"
-                }
-                button {
-                    class: if *show_settings.read() { "settings-trigger active" } else { "settings-trigger" },
-                    title: "Settings (Esc to close)",
-                    onclick: move |_| {
-                        let next_val = !*show_settings.read();
-                        show_settings.set(next_val);
-                    },
-                    "⛭"
+                div {
+                    class: "header-actions",
+                    button {
+                        class: if *show_queue.read() { "settings-trigger active" } else { "settings-trigger" },
+                        title: "Queue & history",
+                        onclick: move |_| {
+                            let next_val = !*show_queue.read();
+                            show_queue.set(next_val);
+                        },
+                        "☰"
+                    }
+                    button {
+                        class: if *show_settings.read() { "settings-trigger active" } else { "settings-trigger" },
+                        title: "Settings (Esc to close)",
+                        onclick: move |_| {
+                            let next_val = !*show_settings.read();
+                            show_settings.set(next_val);
+                        },
+                        "⛭"
+                    }
                 }
             }
 

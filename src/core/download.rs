@@ -638,6 +638,70 @@ fn format_tail(tail: &[String]) -> String {
     }
 }
 
+/// Synchronous duplicate detection using a pre-known video title.
+/// No yt-dlp call needed — uses the title from already-fetched metadata.
+fn find_unique_suffix_from_title(title: &str, options: &DownloadOptions) -> String {
+    if title.is_empty() {
+        return String::new();
+    }
+
+    let dir = if options.output_dir.is_empty() {
+        ".".to_string()
+    } else {
+        options.output_dir.clone()
+    };
+
+    let dir_path = std::path::Path::new(&dir);
+    if !dir_path.exists() {
+        tracing::info!(dir = %dir, "output dir does not exist, no conflict");
+        return String::new();
+    }
+
+    // Check if any file in the output directory starts with this title
+    let has_conflict = std::fs::read_dir(dir_path)
+        .ok()
+        .map(|entries| {
+            entries.filter_map(|e| e.ok()).any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(title)
+            })
+        })
+        .unwrap_or(false);
+
+    if !has_conflict {
+        tracing::info!(title = %title, "no filename conflict");
+        return String::new();
+    }
+
+    tracing::info!(title = %title, "filename conflict detected");
+
+    // Find next available suffix: (1), (2), etc.
+    for i in 1..=999 {
+        let suffix = format!(" ({i})");
+        let candidate_name = format!("{title}{suffix}");
+        let has_suffix_conflict = std::fs::read_dir(dir_path)
+            .ok()
+            .map(|entries| {
+                entries.filter_map(|e| e.ok()).any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(&candidate_name)
+                })
+            })
+            .unwrap_or(false);
+
+        if !has_suffix_conflict {
+            tracing::info!(suffix = %suffix, "using auto-increment suffix");
+            return suffix;
+        }
+    }
+
+    String::new()
+}
+
 /// Pre-flight check: get the video title and check if files with that
 /// title already exist in the output directory. Returns a suffix like
 /// " (1)" or "" if no conflict.
@@ -743,14 +807,33 @@ async fn find_unique_suffix(url: &str, options: &DownloadOptions) -> String {
     String::new() // fallback
 }
 
+#[allow(dead_code)]
 pub async fn start_download(
     url: String,
     options: DownloadOptions,
     tx: mpsc::Sender<ProgressUpdate>,
     cancel: &JobCancellation,
 ) -> Result<()> {
+    start_download_with_title(url, options, tx, cancel, None).await
+}
+
+/// Start a download with an optional pre-known video title for
+/// duplicate filename detection. When the title is provided, we
+/// skip the yt-dlp pre-flight call and check the output directory
+/// directly.
+pub async fn start_download_with_title(
+    url: String,
+    options: DownloadOptions,
+    tx: mpsc::Sender<ProgressUpdate>,
+    cancel: &JobCancellation,
+    video_title: Option<String>,
+) -> Result<()> {
     // Pre-flight: check if output file already exists and auto-increment
-    let suffix = find_unique_suffix(&url, &options).await;
+    let suffix = if let Some(ref title) = video_title {
+        find_unique_suffix_from_title(title, &options)
+    } else {
+        find_unique_suffix(&url, &options).await
+    };
     if !suffix.is_empty() {
         tracing::info!(suffix = %suffix, "output file exists, using auto-increment suffix");
     }
