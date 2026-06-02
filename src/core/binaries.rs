@@ -80,6 +80,7 @@ mod tests {
 pub enum BinaryBitness {
     X86,
     X64,
+    Arm64,
     Unknown,
 }
 
@@ -112,8 +113,9 @@ pub fn detect_bitness(path: &std::path::Path) -> std::io::Result<BinaryBitness> 
     // Machine is u16 at offset 4.
     let machine = u16::from_le_bytes([coff[4], coff[5]]);
     Ok(match machine {
-        0x014c => BinaryBitness::X86, // IMAGE_FILE_MACHINE_I386
-        0x8664 => BinaryBitness::X64, // IMAGE_FILE_MACHINE_AMD64
+        0x014c => BinaryBitness::X86,   // IMAGE_FILE_MACHINE_I386
+        0x8664 => BinaryBitness::X64,   // IMAGE_FILE_MACHINE_AMD64
+        0xAA64 => BinaryBitness::Arm64, // IMAGE_FILE_MACHINE_ARM64
         _ => BinaryBitness::Unknown,
     })
 }

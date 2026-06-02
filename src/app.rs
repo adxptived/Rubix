@@ -829,12 +829,23 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             save_history(&jobs.read());
                         }
                         AppMessage::RetryJob(job_id) => {
-                            if let Some(job) = jobs.write().iter_mut().find(|j| j.id == job_id) {
-                                job.reset_for_retry();
+                            let should_retry = {
+                                let mut w = jobs.write();
+                                if let Some(job) = w.iter_mut().find(|j| j.id == job_id) {
+                                    if job.cancel.is_cancelled() {
+                                        job.status = JobStatus::Cancelled;
+                                        false
+                                    } else {
+                                        job.reset_for_retry();
+                                        true
+                                    }
+                                } else {
+                                    false
+                                }
+                            };
+                            if should_retry {
+                                start_next_if_available(jobs, tx.clone(), status, download);
                             }
-                            // Route through the gated scheduler so retries
-                            // respect max_concurrent_downloads.
-                            start_next_if_available(jobs, tx.clone(), status, download);
                         }
                         AppMessage::PauseJob(job_id) => {
                             if let Some(job) = jobs.read().iter().find(|job| job.id == job_id) {

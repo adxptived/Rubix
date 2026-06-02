@@ -34,10 +34,7 @@ impl Default for DownloadOptions {
             video_quality: "best".to_string(),
             audio_quality: "best".to_string(),
             codec: "best".to_string(),
-            output_dir: std::env::current_dir()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
+            output_dir: String::new(),
             embed_metadata: true,
             embed_thumbnail: true,
             download_subtitles: false,

@@ -1,5 +1,5 @@
-//! Clipboard access. Returns trimmed text with normalized line endings so the
-//! rest of the app never has to worry about stray `\r\n` or surrounding spaces.
+//! Clipboard access. Returns trimmed text so the rest of the app never has
+//! to worry about surrounding spaces.
 
 /// Read the clipboard as text. Returns `None` if the clipboard is unavailable
 /// or holds only whitespace.

@@ -327,6 +327,7 @@ pub(crate) fn build_command_args(
         BUFFER_SIZE.into(),
         "--no-abort-on-error".into(),
         "--continue".into(),
+        "--no-warnings".into(),
     ]);
 
     // Output template.
@@ -431,7 +432,12 @@ fn build_command(url: &str, options: &DownloadOptions) -> Option<Command> {
 
     // Check for ffprobe (needed for merge)
     if has_ffmpeg {
-        let ffprobe = ffmpeg.as_ref().unwrap().parent().unwrap().join("ffprobe.exe");
+        let ffprobe = ffmpeg
+            .as_ref()
+            .unwrap()
+            .parent()
+            .unwrap_or(ffmpeg.as_ref().unwrap())
+            .join("ffprobe.exe");
         if !ffprobe.exists() {
             tracing::warn!(
                 "ffprobe.exe not found at {} — video+audio merge may fail! \
@@ -662,7 +668,11 @@ pub async fn start_download(
         // Time-boxed read so the cancel flag is checked even during silence.
         let line = match tokio::time::timeout(POLL_INTERVAL, reader.next_line()).await {
             Ok(Ok(Some(line))) => line,
-            Ok(Ok(None)) | Ok(Err(_)) => break,
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => {
+                tracing::warn!(?e, "transient stdout read error, continuing");
+                continue;
+            }
             Err(_) => continue, // timeout -> re-check cancel
         };
 
@@ -1372,7 +1382,10 @@ mod tests {
         };
         let args = format_selection_args(&opts, true);
         assert!(has_flag(&args, "-f"));
-        assert_eq!(flag_value(&args, "-f"), Some("bv*[height<=720]+ba/b"));
+        assert_eq!(
+            flag_value(&args, "-f"),
+            Some("bv*[ext=mp4][height<=720]+ba[ext=m4a]/bv*[height<=720]+ba/b")
+        );
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mkv"));
     }
 
