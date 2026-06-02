@@ -1521,22 +1521,6 @@ it:nth-child(2) {
   transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
-.btn-icon:hover {
-  background-color: var(--surface-hover);
-  color: var(--danger);
-}
-
-.preset-delete-btn {
-  flex-shrink: 0;
-}
-
-/* Status text next to status indicator dots */
-.status-text {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-sec);
-}
-
 .warning-banner {
   background: var(--warning-bg, #fff3cd);
   border: 1px solid var(--warning-border, #ffc107);

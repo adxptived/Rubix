@@ -14,13 +14,14 @@ static CACHE: std::sync::LazyLock<Mutex<HashMap<String, CacheEntry>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn get(url: &str) -> Option<VideoMetadata> {
-    let cache = CACHE.lock().ok()?;
-    let entry = cache.get(url)?;
-    if entry.fetched_at.elapsed() < CACHE_TTL {
-        Some(entry.metadata.clone())
-    } else {
-        None
+    let mut cache = CACHE.lock().ok()?;
+    if let Some(entry) = cache.get(url) {
+        if entry.fetched_at.elapsed() < CACHE_TTL {
+            return Some(entry.metadata.clone());
+        }
+        cache.remove(url);
     }
+    None
 }
 
 pub fn insert(url: &str, metadata: VideoMetadata) {
@@ -36,7 +37,7 @@ pub fn insert(url: &str, metadata: VideoMetadata) {
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn clear() {
     if let Ok(mut cache) = CACHE.lock() {
         cache.clear();
