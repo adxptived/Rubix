@@ -2282,11 +2282,13 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         class: "theme-buttons",
                                         button {
                                             class: if !*dark_mode.read() { "theme-btn active" } else { "theme-btn" },
+                                            title: "Switch to light theme",
                                             onclick: move |_| dark_mode.set(false),
                                             "☀  Light"
                                         }
                                         button {
                                             class: if *dark_mode.read() { "theme-btn active" } else { "theme-btn" },
+                                            title: "Switch to dark theme",
                                             onclick: move |_| dark_mode.set(true),
                                             "🌙  Dark"
                                         }
@@ -2306,6 +2308,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     }
                                     div {
                                         class: "toggle-container",
+                                        title: "Embed metadata: writes video title, uploader, date and other tags into the file's metadata (requires ffmpeg)",
                                         onclick: move |_| {
                                             let val = options.read().embed_metadata;
                                             options.write().embed_metadata = !val;
@@ -2325,6 +2328,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     }
                                     div {
                                         class: "toggle-container",
+                                        title: "Embed thumbnail: sets the video's thumbnail as cover art in the file (requires ffmpeg for audio formats)",
                                         onclick: move |_| {
                                             let val = options.read().embed_thumbnail;
                                             options.write().embed_thumbnail = !val;
@@ -2349,6 +2353,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             }
                                             select {
                                                 class: "select-dropdown",
+                                                title: "Choose what happens when a download finishes: do nothing, open the downloaded file, or open the output folder",
                                                 onchange: move |evt| {
                                                     config.write().post_download_action = evt.value();
                                                 },
@@ -2370,6 +2375,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     }
                                     div {
                                         class: "toggle-container",
+                                        title: "Auto-continue: when enabled, queued downloads start automatically after metadata is fetched — no need to click Download for each one",
                                         onclick: move |_| {
                                             let val = config.read().auto_continue;
                                             config.write().auto_continue = !val;
@@ -2394,6 +2400,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             }
                                             select {
                                                 class: "select-dropdown",
+                                                title: "Set how many downloads can run at the same time. Higher values download faster but use more bandwidth. Requires Auto-continue to be enabled for automatic queue processing.",
                                                 onchange: move |evt| {
                                                     if let Ok(n) = evt.value().parse::<usize>() {
                                                         config.write().max_concurrent_downloads = n.clamp(1, 5);
@@ -2422,6 +2429,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             }
                                             select {
                                                 class: "select-dropdown",
+                                                title: "Number of automatic retry attempts when a download fails due to network errors. Set to 0 to disable auto-retry. Manual retries from the queue are always available.",
                                                 onchange: move |evt| {
                                                     if let Ok(n) = evt.value().parse::<u32>() {
                                                         config.write().max_retries = n.clamp(0, 5);
@@ -2490,6 +2498,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                         button {
                                             class: "btn btn-small",
+                                            title: "Save the current mode, format, quality, codec and other settings as a named preset for quick switching later",
                                             onclick: move |_| {
                                                 let opts = options.read().clone();
                                                 let typed = preset_name.read().trim().to_string();
@@ -2538,6 +2547,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                              input {
                                                  class: "settings-input",
                                                  r#type: "text",
+                                                 title: "Proxy server URL. Supports HTTP and SOCKS5 proxies. Format: protocol://host:port (e.g. socks5://127.0.0.1:1080 or http://proxy.example.com:8080). Leave empty for direct connection.",
                                                  value: "{proxy_val}",
                                                  placeholder: "e.g. socks5://127.0.0.1:1080",
                                                  oninput: move |evt| {
@@ -2556,6 +2566,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                              input {
                                                  class: "settings-input",
                                                  r#type: "text",
+                                                 title: "Maximum download speed. Use K for kilobytes/s or M for megabytes/s (e.g. 500K = 500 KB/s, 2M = 2 MB/s). Leave empty for unlimited speed.",
                                                  value: "{limit_rate_val}",
                                                  placeholder: "e.g. 50K or 2M",
                                                  oninput: move |evt| {
@@ -2574,6 +2585,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                              input {
                                                  class: "settings-input",
                                                  r#type: "text",
+                                                 title: "yt-dlp output template. Common tags: %(title)s = video title, %(ext)s = file extension, %(uploader)s = channel name, %(upload_date)s = date, %(resolution)s = resolution. Must end with .%(ext)s",
                                                  value: "{filename_template_val}",
                                                  placeholder: "e.g. %(title)s.%(ext)s",
                                                  oninput: move |evt| {
@@ -2635,6 +2647,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             }
                                             div {
                                                 class: "toggle-container",
+                                                title: "When enabled, Rubix checks for yt-dlp updates on startup and downloads the latest version automatically. Keeps your downloads working with the newest YouTube features.",
                                                 onclick: move |_| {
                                                     let mut w = config.write();
                                                     w.auto_update_binaries = !w.auto_update_binaries;
@@ -2659,6 +2672,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                         div {
                                             class: "toggle-container",
+                                            title: "Adds a 'Download with Rubix' option to the Windows right-click context menu on files and folders. When enabled, you can right-click any folder and start a download directly.",
                                             onclick: on_toggle_context_menu,
                                             div {
                                                 class: if *registered.read() { "toggle-switch active" } else { "toggle-switch" },
@@ -2690,6 +2704,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                         button {
                                             class: "btn",
+                                            title: "Check GitHub for the latest yt-dlp release and download it if a newer version is available. This fixes most download issues caused by YouTube changes.",
                                             disabled: *ytdlp_update.read() == UpdateState::Working,
                                             onclick: on_ytdlp_check,
                                             "Check for updates"
