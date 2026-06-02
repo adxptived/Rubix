@@ -1173,6 +1173,74 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
         move |_| retry_thumbnail_for_active(tx.clone(), jobs, active_job_id)
     };
 
+    #[allow(clippy::too_many_arguments)]
+    fn on_import_file_click(
+        tx: mpsc::Sender<AppMessage>,
+        mut status: Signal<AppStatus>,
+        mut url: Signal<String>,
+        metadata: Signal<Option<VideoMetadata>>,
+        thumbnail_base64: Signal<Option<String>>,
+        thumbnail_bytes: Signal<Option<Vec<u8>>>,
+        thumb_saved_to: Signal<Option<String>>,
+        show_playlist: Signal<bool>,
+        mut jobs: Signal<Vec<DownloadJob>>,
+        active_job_id: Signal<Option<u64>>,
+        mut next_job_id: Signal<u64>,
+        show_more_actions: Signal<bool>,
+        options: Signal<DownloadOptions>,
+    ) {
+        spawn(async move {
+            let file = rfd::AsyncFileDialog::new()
+                .add_filter("Text files", &["txt"])
+                .add_filter("All files", &["*"])
+                .set_title("Import YouTube URLs from file")
+                .pick_file()
+                .await;
+            if let Some(handle) = file {
+                match tokio::fs::read_to_string(handle.path()).await {
+                    Ok(content) => {
+                        let urls = util::parse_batch_input(&content, Some(50));
+                        if urls.is_empty() {
+                            status.set(AppStatus::Error(
+                                "No valid YouTube URLs found in the file.".to_string(),
+                            ));
+                        } else {
+                            let first = urls[0].clone();
+                            url.set(first.clone());
+                            queue_and_fetch_url(
+                                first,
+                                tx.clone(),
+                                status,
+                                metadata,
+                                thumbnail_base64,
+                                thumbnail_bytes,
+                                thumb_saved_to,
+                                show_playlist,
+                                jobs,
+                                active_job_id,
+                                next_job_id,
+                                show_more_actions,
+                                options,
+                            );
+                            for u in urls.iter().skip(1) {
+                                let id = *next_job_id.read();
+                                next_job_id.set(id + 1);
+                                let mut job = DownloadJob::new(id, u.clone(), options.read().clone());
+                                job.max_retries = crate::config::AppConfig::load().max_retries;
+                                jobs.write().push(job);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        status.set(AppStatus::Error(
+                            format!("Failed to read file: {e}"),
+                        ));
+                    }
+                }
+            }
+        });
+    }
+
     let on_copy_diagnostics = move |_| {
         let Some(id) = *active_job_id.read() else {
             return;
@@ -1383,70 +1451,6 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         title: "Paste a YouTube link from the clipboard",
                         onclick: on_paste_btn_click,
                         "Paste"
-                    }
-                    button {
-                        class: "btn",
-                        disabled: is_downloading,
-                        title: "Import URLs from a .txt file (one URL per line)",
-                        onclick: {
-                            let tx = tx.clone();
-                            move |_| {
-                                let tx = tx.clone();
-                                async move {
-                                    let file = rfd::AsyncFileDialog::new()
-                                        .add_filter("Text files", &["txt"])
-                                        .add_filter("All files", &["*"])
-                                        .set_title("Import YouTube URLs from file")
-                                        .pick_file()
-                                        .await;
-                                    if let Some(handle) = file {
-                                        match tokio::fs::read_to_string(handle.path()).await {
-                                            Ok(content) => {
-                                                let urls = util::parse_batch_input(&content, Some(50));
-                                                if urls.is_empty() {
-                                                    status.set(AppStatus::Error(
-                                                        "No valid YouTube URLs found in the file.".to_string(),
-                                                    ));
-                                                } else {
-                                                    // Load first URL, queue the rest
-                                                    let first = urls[0].clone();
-                                                    url.set(first.clone());
-                                                    queue_and_fetch_url(
-                                                        first,
-                                                        tx.clone(),
-                                                        status,
-                                                        metadata,
-                                                        thumbnail_base64,
-                                                        thumbnail_bytes,
-                                                        thumb_saved_to,
-                                                        show_playlist,
-                                                        jobs,
-                                                        active_job_id,
-                                                        next_job_id,
-                                                        show_more_actions,
-                                                        options,
-                                                    );
-                                                    // Queue remaining URLs
-                                                    for u in urls.iter().skip(1) {
-                                                        let id = *next_job_id.read();
-                                                        next_job_id.set(id + 1);
-                                                        let mut job = DownloadJob::new(id, u.clone(), options.read().clone());
-                                                        job.max_retries = crate::config::AppConfig::load().max_retries;
-                                                        jobs.write().push(job);
-                                                    }
-                                                }
-                                            }
-                                            Err(e) => {
-                                                status.set(AppStatus::Error(
-                                                    format!("Failed to read file: {e}"),
-                                                ));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        "📂 Import"
                     }
                 }
 
@@ -1905,6 +1909,32 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 on_retry_thumbnail(evt);
                                                             },
                                                             "🖼️ Retry thumbnail"
+                                                        }
+                                                        div {
+                                                            class: "dropdown-item",
+                                                            onclick: {
+                                                                let tx = tx.clone();
+                                                                move |evt: MouseEvent| {
+                                                                    evt.stop_propagation();
+                                                                    show_more_actions.set(false);
+                                                                    on_import_file_click(
+                                                                        tx.clone(),
+                                                                        status,
+                                                                        url,
+                                                                        metadata,
+                                                                        thumbnail_base64,
+                                                                        thumbnail_bytes,
+                                                                        thumb_saved_to,
+                                                                        show_playlist,
+                                                                        jobs,
+                                                                        active_job_id,
+                                                                        next_job_id,
+                                                                        show_more_actions,
+                                                                        options,
+                                                                    );
+                                                                }
+                                                            },
+                                                            "📂 Import URLs from file"
                                                         }
                                                     }
                                                 }
