@@ -1,5 +1,6 @@
+use crate::app_state::{AppMessage, AppStatus, DownloadState, UpdateState};
 use crate::clipboard::{read_clipboard, write_clipboard};
-use crate::core::download::{start_download, JobCancellation, ProgressUpdate};
+use crate::core::download::{start_download, JobCancellation};
 use crate::core::metadata::{fetch_metadata, VideoMetadata};
 use crate::queue::{load_history, save_history, BinaryHealth, DownloadJob, JobStatus};
 use crate::ui::options::{DownloadMode, DownloadOptions};
@@ -8,55 +9,6 @@ use base64::Engine;
 use dioxus::prelude::*;
 use std::time::Duration;
 use tokio::sync::mpsc;
-
-/// Rich progress snapshot shown during a download.
-#[derive(Clone, Default)]
-pub struct DownloadState {
-    pub percent: f32,
-    pub status: String,
-    pub speed: String,
-    pub eta: String,
-    pub size: String,
-}
-
-#[derive(Default, PartialEq, Clone)]
-pub enum AppStatus {
-    #[default]
-    Idle,
-    Fetching,
-    Ready,
-    Downloading,
-    Done,
-    Error(String),
-}
-
-pub enum AppMessage {
-    MetadataFetched(u64, VideoMetadata),
-    FetchError(u64, String),
-    ThumbnailFetched(u64, Vec<u8>),
-    ThumbnailError(u64, String),
-    DownloadProgress(u64, ProgressUpdate),
-    DownloadComplete(u64),
-    DownloadError(u64, String),
-    PauseJob(u64),
-    ResumeJob(u64),
-    RetryJob(u64),
-    AppUpdateChecked(Result<Option<String>, String>),
-    YtDlpUpdated(Result<(), String>),
-    BinaryHealthChecked(BinaryHealth),
-}
-
-/// State machine for the in-app updater UI (shown in Settings).
-#[derive(Clone, Default, PartialEq)]
-pub enum UpdateState {
-    #[default]
-    Idle,
-    Checking,
-    UpToDate,
-    Available(String),
-    Working,
-    Error(String),
-}
 
 fn spawn_thumbnail_fetch_candidates(tx: mpsc::Sender<AppMessage>, job_id: u64, urls: Vec<String>) {
     tokio::spawn(async move {
