@@ -1842,33 +1842,76 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 let link = row.2.clone();
                                                                 let duration = row.3.clone();
                                                                 let selected = row.4;
+                                                                let entry_url = link.clone();
+                                                                let entry_url_dl = link.clone();
+                                                                let tx_preview = tx.clone();
+                                                                let tx_quick_dl = tx.clone();
                                                                 rsx! {
                                                                     div {
                                                                         key: "{idx}",
-                                                                        class: "playlist-row",
-                                                                        input {
-                                                                            r#type: "checkbox",
-                                                                            checked: selected,
-                                                                            onclick: move |evt| evt.stop_propagation(),
-                                                                            onchange: move |_| {
+                                                                        class: if selected { "playlist-row selected" } else { "playlist-row" },
+                                                                        // Custom checkbox
+                                                                        div {
+                                                                            class: if selected { "custom-checkbox checked" } else { "custom-checkbox" },
+                                                                            onclick: move |evt| {
+                                                                                evt.stop_propagation();
                                                                                 if let Some(id) = *active_job_id.read() {
                                                                                     if let Some(job) = jobs.write().iter_mut().find(|job| job.id == id) {
                                                                                         job.toggle_playlist_item(idx);
                                                                                     }
                                                                                 }
+                                                                            },
+                                                                            if selected {
+                                                                                span { class: "checkmark", "✓" }
                                                                             }
                                                                         }
                                                                         span { class: "playlist-idx", "{idx:>2}" }
-                                                                        span { class: "playlist-title", "{title}" }
+                                                                        span { class: "playlist-title", title: "{title}", "{title}" }
                                                                         if let Some(dur_str) = duration {
                                                                             span { class: "playlist-duration", "{dur_str}" }
                                                                         }
+                                                                        // Preview button — load video in main view
                                                                         button {
-                                                                            class: "row-open",
-                                                                            onclick: move |_| {
-                                                                                let _ = open::that(&link);
+                                                                            class: "playlist-action-btn",
+                                                                            title: "Preview this video",
+                                                                            onclick: move |evt| {
+                                                                                evt.stop_propagation();
+                                                                                queue_and_fetch_url(
+                                                                                    entry_url.clone(),
+                                                                                    tx_preview.clone(),
+                                                                                    status,
+                                                                                    metadata,
+                                                                                    thumbnail_base64,
+                                                                                    thumbnail_bytes,
+                                                                                    thumb_saved_to,
+                                                                                    show_playlist,
+                                                                                    jobs,
+                                                                                    active_job_id,
+                                                                                    next_job_id,
+                                                                                    show_more_actions,
+                                                                                    options,
+                                                                                );
                                                                             },
-                                                                            "↗"
+                                                                            "👁"
+                                                                        }
+                                                                        // Quick download button — download with current settings
+                                                                        button {
+                                                                            class: "playlist-action-btn playlist-quick-download",
+                                                                            title: "Quick download with current settings",
+                                                                            onclick: move |evt| {
+                                                                                evt.stop_propagation();
+                                                                                let dl_url = entry_url_dl.clone();
+                                                                                let dl_opts = options.read().clone();
+                                                                                let new_id = *next_job_id.read();
+                                                                                next_job_id.set(new_id + 1);
+                                                                                let mut new_job = DownloadJob::new(new_id, dl_url.clone(), dl_opts);
+                                                                                new_job.max_retries = crate::config::AppConfig::load().max_retries;
+                                                                                new_job.status = JobStatus::Queued;
+                                                                                jobs.write().push(new_job);
+                                                                                active_job_id.set(Some(new_id));
+                                                                                begin_job_download(new_id, jobs, tx_quick_dl.clone(), status, download);
+                                                                            },
+                                                                            "⬇"
                                                                         }
                                                                     }
                                                                 }

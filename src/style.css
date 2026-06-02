@@ -515,30 +515,50 @@ body {
 .playlist-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 8px;
+  gap: 8px;
+  padding: 5px 8px;
   border-radius: 6px;
-  cursor: pointer;
+  cursor: default;
   transition: background-color var(--transition-fast);
 }
 
-.row-open {
-  width: 24px;
-  height: 24px;
-  border: none;
-  border-radius: 6px;
-  background-color: var(--bg);
-  color: var(--text-sec);
-  cursor: pointer;
-}
-
-.row-open:hover {
-  color: var(--text);
-  background-color: var(--border);
+.playlist-row.selected {
+  background-color: rgba(178, 194, 193, 0.05);
 }
 
 .playlist-row:hover {
   background-color: var(--surface-hover);
+}
+
+/* Custom checkbox */
+.custom-checkbox {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  border: 2px solid var(--border);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  background: transparent;
+}
+
+.custom-checkbox:hover {
+  border-color: var(--accent);
+}
+
+.custom-checkbox.checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+.custom-checkbox .checkmark {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bg);
+  line-height: 1;
 }
 
 .playlist-idx {
@@ -546,6 +566,7 @@ body {
   font-size: 11px;
   color: var(--text-sec);
   min-width: 20px;
+  text-align: right;
 }
 
 .playlist-title {
@@ -555,7 +576,7 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 0 8px;
+  min-width: 0;
 }
 
 .playlist-duration {
@@ -564,6 +585,37 @@ body {
   background-color: var(--bg);
   padding: 2px 6px;
   border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* Playlist action buttons (preview + quick download) */
+.playlist-action-btn {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-sec);
+  cursor: pointer;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.playlist-action-btn:hover {
+  background-color: var(--border);
+  color: var(--text);
+  transform: scale(1.1);
+}
+
+.playlist-quick-download:hover {
+  background-color: rgba(81, 188, 143, 0.2);
+  color: #51bc8f;
 }
 
 /* Options Section */
