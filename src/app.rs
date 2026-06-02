@@ -510,6 +510,28 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
         (tx, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
     });
 
+    // Disable maximize button via Win32 API
+    #[cfg(windows)]
+    {
+        use dioxus::desktop::tao::platform::windows::WindowExtWindows;
+        let hwnd = dioxus::desktop::use_window().hwnd();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            extern "system" {
+                fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+                fn SetWindowLongPtrW(hwnd: isize, index: i32, new_style: isize) -> isize;
+            }
+            const GWL_STYLE: i32 = -16;
+            const WS_MAXIMIZEBOX: isize = 0x00010000;
+            if hwnd != 0 {
+                unsafe {
+                    let style = GetWindowLongPtrW(hwnd as isize, GWL_STYLE);
+                    SetWindowLongPtrW(hwnd as isize, GWL_STYLE, style & !WS_MAXIMIZEBOX);
+                }
+            }
+        });
+    }
+
     // Initialize initial values once
     let mut initialized = use_signal(|| false);
     let tx_for_effect = tx.clone();

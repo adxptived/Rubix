@@ -131,6 +131,8 @@ fn main() {
                 .with_title("Rubix")
                 .with_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 695.0))
                 .with_resizable(false)
+                .with_max_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 695.0))
+                .with_min_inner_size(dioxus::desktop::tao::dpi::LogicalSize::new(480.0, 695.0))
                 .with_window_icon(Some(icon)),
         )
         .with_menu(None)
