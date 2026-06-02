@@ -507,7 +507,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut thumbnail_base64 = use_signal(|| None::<String>);
     let mut thumbnail_bytes = use_signal(|| None::<Vec<u8>>);
     let mut thumb_saved_to = use_signal(|| None::<String>);
-    let _thumb_save_error = use_signal(|| None::<String>);
+    let thumb_save_error = use_signal(|| None::<String>);
     let mut show_playlist = use_signal(|| false);
     let mut options = use_signal(DownloadOptions::default);
     let mut show_settings = use_signal(|| false);
@@ -1050,7 +1050,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 &metadata.read(),
                 &options.read(),
                 thumb_saved_to,
-                _thumb_save_error,
+                thumb_save_error,
             );
         }
     };
@@ -1530,6 +1530,12 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             }}
                                         } else {
                                             div { class: "spinner" }
+                                        }
+                                        if let Some(err) = thumb_save_error.read().as_ref() {
+                                            div {
+                                                class: "thumbnail-error",
+                                                "{err}"
+                                            }
                                         }
                                     }
                                     div {
