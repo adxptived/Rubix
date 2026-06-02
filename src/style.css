@@ -1783,3 +1783,25 @@ it:nth-child(2) {
 .banner-btn:hover {
   background: rgba(81, 188, 143, 0.25);
 }
+
+.options-row-compact {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.options-row-compact .select-dropdown {
+  flex: 1;
+  min-width: 100px;
+}
+
+.thumbnail-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32px;
+  background: var(--surface);
+  border-radius: 6px;
+}

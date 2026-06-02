@@ -1359,7 +1359,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                             JobStatus::Fetching => AppStatus::Fetching,
                                                             JobStatus::Ready => AppStatus::Ready,
                                                             JobStatus::Downloading => AppStatus::Downloading,
-                                                            JobStatus::Done => AppStatus::Ready,
+                                                            JobStatus::Done => AppStatus::Done,
                                                             JobStatus::Failed => AppStatus::Error(job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
                                                             JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
                                                             JobStatus::Paused => AppStatus::Downloading,
@@ -1466,7 +1466,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                     JobStatus::Fetching => AppStatus::Fetching,
                                                                     JobStatus::Ready => AppStatus::Ready,
                                                                     JobStatus::Downloading => AppStatus::Downloading,
-                                                                    JobStatus::Done => AppStatus::Ready,
+                                                                    JobStatus::Done => AppStatus::Done,
                                                                     JobStatus::Failed => AppStatus::Error(next_job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
                                                                     JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
                                                                     JobStatus::Paused => AppStatus::Downloading,
@@ -1642,27 +1642,6 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             div {
                                 class: "ready-container",
                                 // Already downloaded banner
-                                {
-                                    let active_done = active_job_id.read()
-                                        .and_then(|id| jobs.read().iter().find(|j| j.id == id).map(|j| j.status == JobStatus::Done))
-                                        .unwrap_or(false);
-                                    if active_done {
-                                        let output_dir = options.read().output_dir.clone();
-                                        rsx! {
-                                            div {
-                                                class: "already-downloaded-banner",
-                                                span { "✔  File already downloaded" }
-                                                button {
-                                                    class: "banner-btn",
-                                                    onclick: move |_| { let _ = open::that(&output_dir); },
-                                                    "📂 Open folder"
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        rsx! {}
-                                    }
-                                }
                                 // Metadata Card
                                 div {
                                     class: "card metadata-hero",
@@ -2149,19 +2128,52 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 jobs.read().iter().find(|job| job.id == id).cloned()
                             });
                         let done_title = done_job.as_ref().and_then(|j| j.metadata.as_ref().map(|m| m.title.clone()));
+                        let done_channel = done_job.as_ref().and_then(|j| j.metadata.as_ref().and_then(|m| m.channel.clone().or_else(|| m.uploader.clone())));
+                        let done_duration = done_job.as_ref().and_then(|j| j.metadata.as_ref().and_then(|m| m.duration.map(util::format_duration)));
+                        let done_thumb = done_job.as_ref().and_then(|j| j.thumbnail_base64.clone());
                         let done_quality = done_job.as_ref().and_then(|j| j.actual_height.map(|h| format!("{h}p")));
                         let done_format = done_job.as_ref().map(|j| j.options.format.clone()).unwrap_or_default();
                         let done_size = done_job.as_ref().map(|j| j.progress.size_str.clone()).unwrap_or_default();
                         let done_mode = done_job.as_ref().map(|j| format!("{:?}", j.options.mode)).unwrap_or_default();
                         rsx! {
+                            // Already downloaded banner
                             div {
-                                class: "done-state",
-                                div { class: "done-icon", "✔" }
-                                div { class: "done-title", "Download complete!" }
+                                class: "already-downloaded-banner",
+                                span { "✔  File already downloaded" }
+                                button {
+                                    class: "banner-btn",
+                                    onclick: move |_| { let _ = open::that(&options.read().output_dir); },
+                                    "📂 Open folder"
+                                }
+                            }
+                            // Metadata card
+                            div {
+                                class: "card metadata-hero",
                                 div {
-                                    class: "done-details",
-                                    if let Some(title) = done_title {
-                                        div { class: "done-title-text", "{title}" }
+                                    class: "thumbnail-container",
+                                    if let Some(src) = done_thumb {
+                                        img { class: "thumbnail-img", src: "{src}" }
+                                    } else {
+                                        div { class: "thumbnail-placeholder", "🎬" }
+                                    }
+                                }
+                                div {
+                                    class: "meta-info-container",
+                                    div {
+                                        class: "meta-title-row",
+                                        span { class: "tag tag-video", "VIDEO" }
+                                        if let Some(title) = done_title {
+                                            span { class: "meta-title", "{title}" }
+                                        }
+                                    }
+                                    div {
+                                        class: "chips-row",
+                                        if let Some(ch) = done_channel {
+                                            span { class: "chip", "{ch}" }
+                                        }
+                                        if let Some(dur) = done_duration {
+                                            span { class: "chip", "{dur}" }
+                                        }
                                     }
                                     div {
                                         class: "done-meta",
@@ -2179,18 +2191,46 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         }
                                     }
                                 }
-                                button {
-                                    class: "btn btn-primary btn-large",
-                                    style: "width: 220px",
-                                    onclick: move |_| { let _ = open::that(&options.read().output_dir); },
-                                    "📂  Open Folder"
+                            }
+                            // Download options (compact)
+                            div {
+                                class: "card",
+                                div {
+                                    class: "options-section",
+                                    div { class: "section-title", "Download again" }
+                                    div {
+                                        class: "options-row-compact",
+                                        select {
+                                            class: "select-dropdown",
+                                            value: "{options.read().video_quality.clone()}",
+                                            onchange: move |evt| options.write().video_quality = evt.value(),
+                                            option { value: "best", "📺 Best" }
+                                            option { value: "2160", "📺 2160p" }
+                                            option { value: "1440", "📺 1440p" }
+                                            option { value: "1080", "📺 1080p" }
+                                            option { value: "720", "📺 720p" }
+                                        }
+                                        select {
+                                            class: "select-dropdown",
+                                            value: "{options.read().format.clone()}",
+                                            onchange: move |evt| options.write().format = evt.value(),
+                                            option { value: "mp4", "📦 mp4" }
+                                            option { value: "mkv", "📦 mkv" }
+                                            option { value: "webm", "📦 webm" }
+                                        }
+                                    }
                                 }
-                                button {
-                                    class: "btn",
-                                    style: "width: 160px; margin-top: 8px;",
-                                    onclick: on_reset_click,
-                                    "Download another"
-                                }
+                            }
+                            button {
+                                class: "btn btn-primary btn-large",
+                                onclick: on_download_click,
+                                "⬇  Download again"
+                            }
+                            button {
+                                class: "btn",
+                                style: "margin-top: 6px;",
+                                onclick: on_reset_click,
+                                "Download another"
                             }
                         }
                     },
