@@ -1108,15 +1108,19 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     // Mode changer helper is defined outside App component
 
     // How many dots to light up based on current status:
-    // 0 = idle, 1 = fetching, 3 = ready/downloading/done
+    // 0 = idle, 1 = fetching, animated by percent during download, 3 = ready/done
     let dots_lit = match &*status.read() {
         AppStatus::Idle => 0u8,
         AppStatus::Fetching => 1,
         AppStatus::Ready => 3,
-        AppStatus::Downloading => 3,
+        AppStatus::Downloading => {
+            let pct = download.read().percent;
+            if pct < 33.0 { 1 } else if pct < 66.0 { 2 } else { 3 }
+        }
         AppStatus::Done => 3,
         AppStatus::Error(_) => 0,
     };
+    let is_downloading_state = matches!(&*status.read(), AppStatus::Downloading);
 
     rsx! {
         // Embed the CSS stylesheet
@@ -1181,7 +1185,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 div {
                     class: "logo-container",
                     div {
-                        class: "header-dots",
+                        class: if is_downloading_state { "header-dots dots-pulsing" } else { "header-dots" },
                         div { class: if dots_lit >= 1 { "header-dot lit" } else { "header-dot" } }
                         div { class: if dots_lit >= 2 { "header-dot lit" } else { "header-dot" } }
                         div { class: if dots_lit >= 3 { "header-dot lit" } else { "header-dot" } }
@@ -2224,22 +2228,26 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 }
 
                                 // Post-download action
-                                div {
-                                    class: "settings-row",
-                                    div {
-                                        class: "settings-info",
-                                        span { class: "settings-label", "After download" }
-                                        span { class: "settings-desc", "Action when download completes" }
-                                    }
-                                    select {
-                                        class: "select-dropdown",
-                                        value: "{config.read().post_download_action.clone()}",
-                                        onchange: move |evt| {
-                                            config.write().post_download_action = evt.value();
-                                        },
-                                        option { value: "none", "Do nothing" }
-                                        option { value: "open_file", "Open file" }
-                                        option { value: "open_folder", "Open folder" }
+                                {
+                                    let action = config.read().post_download_action.clone();
+                                    rsx! {
+                                        div {
+                                            class: "settings-row",
+                                            div {
+                                                class: "settings-info",
+                                                span { class: "settings-label", "After download" }
+                                                span { class: "settings-desc", "Action when download completes" }
+                                            }
+                                            select {
+                                                class: "select-dropdown",
+                                                onchange: move |evt| {
+                                                    config.write().post_download_action = evt.value();
+                                                },
+                                                option { value: "none", selected: action == "none" || action.is_empty(), "Do nothing" }
+                                                option { value: "open_file", selected: action == "open_file", "Open file" }
+                                                option { value: "open_folder", selected: action == "open_folder", "Open folder" }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -2265,51 +2273,59 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 }
 
                                 // Concurrent downloads
-                                div {
-                                    class: "settings-row",
-                                    div {
-                                        class: "settings-info",
-                                        span { class: "settings-label", "Concurrent downloads" }
-                                        span { class: "settings-desc", "Maximum parallel downloads (1-5)" }
-                                    }
-                                    select {
-                                        class: "select-dropdown",
-                                        value: "{config.read().max_concurrent_downloads.to_string()}",
-                                        onchange: move |evt| {
-                                            if let Ok(n) = evt.value().parse::<usize>() {
-                                                config.write().max_concurrent_downloads = n.clamp(1, 5);
+                                {
+                                    let concurrent = config.read().max_concurrent_downloads;
+                                    rsx! {
+                                        div {
+                                            class: "settings-row",
+                                            div {
+                                                class: "settings-info",
+                                                span { class: "settings-label", "Concurrent downloads" }
+                                                span { class: "settings-desc", "Maximum parallel downloads (1-5)" }
                                             }
-                                        },
-                                        option { value: "1", "1" }
-                                        option { value: "2", "2" }
-                                        option { value: "3", "3" }
-                                        option { value: "4", "4" }
-                                        option { value: "5", "5" }
+                                            select {
+                                                class: "select-dropdown",
+                                                onchange: move |evt| {
+                                                    if let Ok(n) = evt.value().parse::<usize>() {
+                                                        config.write().max_concurrent_downloads = n.clamp(1, 5);
+                                                    }
+                                                },
+                                                option { value: "1", selected: concurrent == 1, "1" }
+                                                option { value: "2", selected: concurrent == 2, "2" }
+                                                option { value: "3", selected: concurrent == 3, "3" }
+                                                option { value: "4", selected: concurrent == 4, "4" }
+                                                option { value: "5", selected: concurrent == 5, "5" }
+                                            }
+                                        }
                                     }
                                 }
 
                                 // Max retries
-                                div {
-                                    class: "settings-row",
-                                    div {
-                                        class: "settings-info",
-                                        span { class: "settings-label", "Max retries" }
-                                        span { class: "settings-desc", "Automatic retries on failure (0-5)" }
-                                    }
-                                    select {
-                                        class: "select-dropdown",
-                                        value: "{config.read().max_retries.to_string()}",
-                                        onchange: move |evt| {
-                                            if let Ok(n) = evt.value().parse::<u32>() {
-                                                config.write().max_retries = n.clamp(0, 5);
+                                {
+                                    let retries = config.read().max_retries;
+                                    rsx! {
+                                        div {
+                                            class: "settings-row",
+                                            div {
+                                                class: "settings-info",
+                                                span { class: "settings-label", "Max retries" }
+                                                span { class: "settings-desc", "Automatic retries on failure (0-5)" }
                                             }
-                                        },
-                                        option { value: "0", "0 (disabled)" }
-                                        option { value: "1", "1" }
-                                        option { value: "2", "2" }
-                                        option { value: "3", "3" }
-                                        option { value: "4", "4" }
-                                        option { value: "5", "5" }
+                                            select {
+                                                class: "select-dropdown",
+                                                onchange: move |evt| {
+                                                    if let Ok(n) = evt.value().parse::<u32>() {
+                                                        config.write().max_retries = n.clamp(0, 5);
+                                                    }
+                                                },
+                                                option { value: "0", selected: retries == 0, "0 (disabled)" }
+                                                option { value: "1", selected: retries == 1, "1" }
+                                                option { value: "2", selected: retries == 2, "2" }
+                                                option { value: "3", selected: retries == 3, "3" }
+                                                option { value: "4", selected: retries == 4, "4" }
+                                                option { value: "5", selected: retries == 5, "5" }
+                                            }
+                                        }
                                     }
                                 }
 
