@@ -61,13 +61,23 @@ pub fn SettingsModal(
                             button {
                                 class: if !*dark_mode.read() { "theme-btn active" } else { "theme-btn" },
                                 title: "Switch to light theme",
-                                onclick: move |_| dark_mode.set(false),
+                                onclick: move |_| {
+                                    dark_mode.set(false);
+                                    let mut c = config.write();
+                                    c.dark_mode = false;
+                                    let _ = c.save();
+                                },
                                 "☀  Light"
                             }
                             button {
                                 class: if *dark_mode.read() { "theme-btn active" } else { "theme-btn" },
                                 title: "Switch to dark theme",
-                                onclick: move |_| dark_mode.set(true),
+                                onclick: move |_| {
+                                    dark_mode.set(true);
+                                    let mut c = config.write();
+                                    c.dark_mode = true;
+                                    let _ = c.save();
+                                },
                                 "🌙  Dark"
                             }
                         }

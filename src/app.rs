@@ -485,7 +485,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut show_playlist = use_signal(|| false);
     let mut options = use_signal(DownloadOptions::default);
     let mut show_settings = use_signal(|| false);
-    let dark_mode = use_signal(|| true);
+    let dark_mode = use_signal(|| crate::config::AppConfig::load().dark_mode);
     let mut app_update = use_signal(|| UpdateState::Idle);
     let mut ytdlp_update = use_signal(|| UpdateState::Idle);
     let mut focused = use_signal(|| true);
@@ -741,6 +741,16 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
                             {
                                 job.status = JobStatus::Done;
+
+                                // Show desktop notification
+                                let title = job.metadata.as_ref().map(|m| m.title.clone()).unwrap_or_else(|| "Video".to_string());
+                                std::thread::spawn(move || {
+                                    let _ = notify_rust::Notification::new()
+                                        .summary("Download complete")
+                                        .body(&title)
+                                        .timeout(notify_rust::Timeout::Milliseconds(5000))
+                                        .show();
+                                });
 
                                 // Execute post-download action
                                 let action = config.read().post_download_action.clone();
@@ -1331,6 +1341,70 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         title: "Paste a YouTube link from the clipboard",
                         onclick: on_paste_btn_click,
                         "Paste"
+                    }
+                    button {
+                        class: "btn",
+                        disabled: is_downloading,
+                        title: "Import URLs from a .txt file (one URL per line)",
+                        onclick: {
+                            let tx = tx.clone();
+                            move |_| {
+                                let tx = tx.clone();
+                                async move {
+                                    let file = rfd::AsyncFileDialog::new()
+                                        .add_filter("Text files", &["txt"])
+                                        .add_filter("All files", &["*"])
+                                        .set_title("Import YouTube URLs from file")
+                                        .pick_file()
+                                        .await;
+                                    if let Some(handle) = file {
+                                        match tokio::fs::read_to_string(handle.path()).await {
+                                            Ok(content) => {
+                                                let urls = util::parse_batch_input(&content, Some(50));
+                                                if urls.is_empty() {
+                                                    status.set(AppStatus::Error(
+                                                        "No valid YouTube URLs found in the file.".to_string(),
+                                                    ));
+                                                } else {
+                                                    // Load first URL, queue the rest
+                                                    let first = urls[0].clone();
+                                                    url.set(first.clone());
+                                                    queue_and_fetch_url(
+                                                        first,
+                                                        tx.clone(),
+                                                        status,
+                                                        metadata,
+                                                        thumbnail_base64,
+                                                        thumbnail_bytes,
+                                                        thumb_saved_to,
+                                                        show_playlist,
+                                                        jobs,
+                                                        active_job_id,
+                                                        next_job_id,
+                                                        show_more_actions,
+                                                        options,
+                                                    );
+                                                    // Queue remaining URLs
+                                                    for u in urls.iter().skip(1) {
+                                                        let id = *next_job_id.read();
+                                                        next_job_id.set(id + 1);
+                                                        let mut job = DownloadJob::new(id, u.clone(), options.read().clone());
+                                                        job.max_retries = crate::config::AppConfig::load().max_retries;
+                                                        jobs.write().push(job);
+                                                    }
+                                                }
+                                            }
+                                            Err(e) => {
+                                                status.set(AppStatus::Error(
+                                                    format!("Failed to read file: {e}"),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "📂 Import"
                     }
                 }
 

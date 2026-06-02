@@ -44,6 +44,9 @@ pub struct AppConfig {
     /// Optional theme name. Reserved for the dark/light toggle.
     #[serde(default)]
     pub theme: Option<String>,
+    /// Whether to use dark mode. Defaults to true.
+    #[serde(default = "default_dark_mode")]
+    pub dark_mode: bool,
     /// When `true`, `next_queued_job` picks up `Ready` jobs (fresh
     /// playlist entries) as soon as the previous download finishes.
     /// Defaults to `false` so the user reviews the queue first.
@@ -82,6 +85,10 @@ pub struct AppConfig {
     /// Maximum automatic retries per download. Default: 2.
     #[serde(default = "default_max_retries")]
     pub max_retries: u32,
+}
+
+fn default_dark_mode() -> bool {
+    true
 }
 
 fn default_concurrent() -> usize {
