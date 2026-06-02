@@ -32,6 +32,7 @@ pub struct VideoMetadata {
     #[serde(rename = "_type")]
     pub type_name: Option<String>,
     pub id: Option<String>,
+    #[serde(default)]
     pub title: String,
     pub uploader: Option<String>,
     /// Direct channel URL from yt-dlp (e.g. https://www.youtube.com/@ChannelName)

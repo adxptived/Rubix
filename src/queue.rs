@@ -246,17 +246,7 @@ impl BinaryHealth {
     }
 }
 
-fn which_on_path(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let program_exe = if cfg!(windows) && !program.ends_with(".exe") {
-        format!("{program}.exe")
-    } else {
-        program.to_string()
-    };
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(&program_exe))
-        .find(|candidate| candidate.exists())
-}
+use crate::core::binaries::which_on_path;
 
 /// Pick the next job to start downloading.
 ///

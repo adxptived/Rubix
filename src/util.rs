@@ -196,7 +196,6 @@ pub fn capitalize(s: &str) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub fn pretty_video(v: &str) -> String {
     match v {
         "best" => "Best".to_string(),
@@ -204,7 +203,6 @@ pub fn pretty_video(v: &str) -> String {
     }
 }
 
-#[allow(dead_code)]
 pub fn pretty_audio(a: &str) -> String {
     match a {
         "best" => "Best".to_string(),
@@ -282,7 +280,6 @@ pub fn thumbnail_save_path(dir: &str, title: &str, exists: impl Fn(&str) -> bool
 ///
 /// Kept as a tested, pure helper that documents the paste-shortcut rule; the
 /// live Windows path uses OS-level polling (`windows::paste_watcher`).
-#[allow(dead_code)]
 pub fn is_paste_shortcut(
     pressed: bool,
     ctrl_or_cmd: bool,

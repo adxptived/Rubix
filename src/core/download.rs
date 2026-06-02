@@ -57,6 +57,9 @@ impl JobCancellation {
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const STDERR_TAIL_LINES: usize = 20;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[derive(Debug, Clone, Default)]
 pub struct ProgressUpdate {
     pub percent: f32,
@@ -114,7 +117,11 @@ fn format_bytes_per_second(speed: f64) -> String {
     if speed <= 0.0 {
         return "0 B/s".to_string();
     }
-    if speed >= MB {
+    if speed >= TB {
+        format!("{:.2} TB/s", speed / TB)
+    } else if speed >= GB {
+        format!("{:.2} GB/s", speed / GB)
+    } else if speed >= MB {
         format!("{:.2} MB/s", speed / MB)
     } else if speed >= KB {
         format!("{:.2} KB/s", speed / KB)
@@ -292,7 +299,7 @@ pub fn playlist_items_arg(items: &[usize]) -> Option<String> {
 
 /// Embedding a thumbnail requires ffmpeg *and* a non-audio-only output —
 /// otherwise yt-dlp will fail with an opaque exit code.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn should_embed_thumbnail(options: &DownloadOptions, ffmpeg: Option<&std::path::Path>) -> bool {
     if !options.embed_thumbnail {
         return false;
@@ -334,6 +341,7 @@ pub fn build_command_args(
         "--no-abort-on-error".into(),
         "--continue".into(),
         "--no-warnings".into(),
+        "--restrict-filenames".into(),
     ]);
 
     // Output template.
@@ -479,7 +487,7 @@ fn build_command_with_suffix(
 
     #[cfg(windows)]
     {
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     Some(cmd)
 }
@@ -807,7 +815,6 @@ async fn find_unique_suffix(url: &str, options: &DownloadOptions) -> String {
     String::new() // fallback
 }
 
-#[allow(dead_code)]
 pub async fn start_download(
     url: String,
     options: DownloadOptions,

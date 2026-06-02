@@ -4,6 +4,9 @@ use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 const GITHUB_REPO: &str = "adxptived/Rubix";
 const USER_AGENT: &str = "rubix-updater";
 
@@ -161,6 +164,28 @@ pub async fn update_yt_dlp() -> Result<()> {
 }
 
 async fn download_yt_dlp(dest: &Path) -> Result<()> {
+    // Fetch SHA256 checksum first (small file)
+    let checksum_url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS";
+    let checksum_text = http_client()?
+        .get(checksum_url)
+        .send()
+        .await
+        .context("yt-dlp checksum request failed")?
+        .error_for_status()
+        .context("yt-dlp checksum fetch returned an error status")?
+        .text()
+        .await
+        .context("failed to read yt-dlp checksum")?;
+
+    // Parse the checksum for yt-dlp.exe from the SUMS file
+    let expected = checksum_text
+        .lines()
+        .find(|line| line.contains("yt-dlp.exe"))
+        .and_then(|line| line.split_whitespace().next())
+        .context("yt-dlp.exe checksum not found in SHA2-256SUMS")?
+        .to_lowercase();
+
+    // Download the binary
     let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
     let bytes = http_client()?
         .get(url)
@@ -172,6 +197,15 @@ async fn download_yt_dlp(dest: &Path) -> Result<()> {
         .bytes()
         .await
         .context("failed to read yt-dlp bytes")?;
+
+    // Verify SHA256
+    use sha2::Digest;
+    let actual = format!("{:x}", sha2::Sha256::digest(&bytes));
+    anyhow::ensure!(
+        actual == expected,
+        "yt-dlp checksum mismatch: expected {expected}, got {actual}"
+    );
+    tracing::info!("yt-dlp checksum verified");
 
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).ok();
@@ -187,7 +221,7 @@ async fn run_hidden(program: &Path, args: &[&str]) -> Result<()> {
 
     #[cfg(windows)]
     {
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
     let status = cmd.status().await.context("failed to run command")?;
@@ -229,8 +263,8 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
         let script = format!(
             "@echo off\r\n\
              setlocal enabledelayedexpansion\r\n\
-             set CUR={cur}\r\n\
-             set NEW={new}\r\n\
+             set \"CUR={cur}\"\r\n\
+             set \"NEW={new}\"\r\n\
              set RETRIES=0\r\n\
              :retry\r\n\
              del \"%CUR%\" 2>nul\r\n\
@@ -255,7 +289,7 @@ fn swap_and_restart(current_exe: &Path, new_exe: &Path) -> Result<()> {
         std::process::Command::new("cmd")
             .args(["/c", "update.bat"])
             .current_dir(&dir)
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .context("failed to launch update script")?;
     }

@@ -145,7 +145,7 @@ fn save_thumbnail(
         }
         Err(err) => {
             tracing::error!(?err, path = %path, "save_thumbnail failed");
-            thumb_save_error.set(Some(format!("Не удалось сохранить превью: {err}")));
+            thumb_save_error.set(Some(format!("Failed to save thumbnail: {err}")));
         }
     }
 }
@@ -838,18 +838,26 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                         }
                         AppMessage::ResumeJob(job_id) => {
-                            if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
-                            {
-                                job.cancel.resume();
+                            let job_data = jobs.write().iter_mut().find(|job| job.id == job_id).map(|job| {
+                                job.cancel = JobCancellation::new();
                                 job.status = JobStatus::Downloading;
                                 job.push_diagnostic("Download resumed by user".to_string());
-                            }
-                            if *active_job_id.read() == Some(job_id) {
-                                status.set(AppStatus::Downloading);
-                                download.set(DownloadState {
-                                    status: "Resuming...".to_string(),
-                                    ..Default::default()
-                                });
+                                (job.url.clone(), job.options_for_download(), job.cancel.clone())
+                            });
+                            if let Some((url, opts, cancel)) = job_data {
+                                if *active_job_id.read() == Some(job_id) {
+                                    status.set(AppStatus::Downloading);
+                                    download.set(DownloadState {
+                                        status: "Resuming...".to_string(),
+                                        ..Default::default()
+                                    });
+                                }
+                                let title = jobs.read().iter().find(|j| j.id == job_id)
+                                    .and_then(|j| j.metadata.as_ref().map(|m| m.title.clone()));
+                                start_download_task(
+                                    job_id, url, opts, tx.clone(), cancel,
+                                    &mut status, &mut download, title,
+                                );
                             }
                         }
                         AppMessage::AppUpdateChecked(res) => {

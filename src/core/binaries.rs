@@ -44,7 +44,7 @@ pub fn ffmpeg() -> Option<PathBuf> {
     which_on_path("ffmpeg")
 }
 
-fn which_on_path(program: &str) -> Option<PathBuf> {
+pub(crate) fn which_on_path(program: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let program_exe = if cfg!(windows) && !program.ends_with(".exe") {
         format!("{program}.exe")
