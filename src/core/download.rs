@@ -638,21 +638,26 @@ fn format_tail(tail: &[String]) -> String {
     }
 }
 
-/// Pre-flight check: predict the output filename and find the next
-/// available name if it already exists. Returns a suffix like " (1)"
-/// or "" if no conflict.
+/// Pre-flight check: get the video title and check if files with that
+/// title already exist in the output directory. Returns a suffix like
+/// " (1)" or "" if no conflict.
 async fn find_unique_suffix(url: &str, options: &DownloadOptions) -> String {
     let Some(yt_dlp_path) = binaries::yt_dlp() else {
         return String::new();
     };
 
-    // Ask yt-dlp to predict the output filename using the base template
-    let template = output_template_with_suffix(options, "");
+    // Get the video title via yt-dlp (fast, no format extraction needed)
     let mut cmd = tokio::process::Command::new(&yt_dlp_path);
-    cmd.args(["--print", "filename", "-o", &template, "--no-warnings", url])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+    cmd.args([
+        "--print", "title",
+        "--no-warnings",
+        "--flat-playlist",
+        "--skip-download",
+        url,
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .kill_on_drop(true);
 
     #[cfg(windows)]
     {
@@ -666,49 +671,76 @@ async fn find_unique_suffix(url: &str, options: &DownloadOptions) -> String {
     .await
     {
         Ok(Ok(output)) => output,
-        _ => return String::new(), // timeout or error — proceed without suffix
+        _ => {
+            tracing::warn!("pre-flight title check timed out");
+            return String::new();
+        }
     };
 
     if !output.status.success() {
+        tracing::warn!("pre-flight title check failed");
         return String::new();
     }
 
-    let predicted = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if predicted.is_empty() {
+    let title = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if title.is_empty() {
         return String::new();
     }
 
-    // Build full path: output_dir / predicted_filename
     let dir = if options.output_dir.is_empty() {
         ".".to_string()
     } else {
         options.output_dir.clone()
     };
-    let full_path = std::path::Path::new(&dir).join(&predicted);
 
-    if !full_path.exists() {
-        return String::new(); // no conflict
+    let dir_path = std::path::Path::new(&dir);
+    if !dir_path.exists() {
+        return String::new(); // output dir doesn't exist yet — no conflict
     }
 
-    // File exists — find next available (1), (2), etc.
-    let stem = full_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let ext = full_path
-        .extension()
-        .map(|e| format!(".{}", e.to_string_lossy()))
-        .unwrap_or_default();
-    let parent = full_path.parent().unwrap_or(std::path::Path::new(&dir));
+    // Check if any file in the output directory starts with this title
+    // (regardless of extension, since we don't know the exact extension yet)
+    let has_conflict = std::fs::read_dir(dir_path)
+        .ok()
+        .map(|entries| {
+            entries.filter_map(|e| e.ok()).any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(&title)
+            })
+        })
+        .unwrap_or(false);
 
+    if !has_conflict {
+        tracing::info!(title = %title, "no filename conflict");
+        return String::new();
+    }
+
+    tracing::info!(title = %title, "filename conflict detected");
+
+    // Find next available suffix: (1), (2), etc.
     for i in 1..=999 {
-        let candidate = parent.join(format!("{stem} ({i}){ext}"));
-        if !candidate.exists() {
-            return format!(" ({i})");
+        let suffix = format!(" ({i})");
+        let candidate_name = format!("{title}{suffix}");
+        let has_suffix_conflict = std::fs::read_dir(dir_path)
+            .ok()
+            .map(|entries| {
+                entries.filter_map(|e| e.ok()).any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(&candidate_name)
+                })
+            })
+            .unwrap_or(false);
+
+        if !has_suffix_conflict {
+            return suffix;
         }
     }
 
-    String::new() // fallback — let yt-dlp handle it
+    String::new() // fallback
 }
 
 pub async fn start_download(
