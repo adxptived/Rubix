@@ -1,5 +1,5 @@
 #define MyAppName "Rubix"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Rubix"
 #define MyAppURL "https://github.com/rubix/rubix"
 #define MyAppExeName "rubix.exe"

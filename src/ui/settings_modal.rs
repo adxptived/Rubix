@@ -16,12 +16,15 @@ pub fn SettingsModal(
     binary_health: Signal<BinaryHealth>,
     ytdlp_update: Signal<UpdateState>,
     app_update: Signal<UpdateState>,
+    mut lang_version: Signal<u32>,
     on_toggle_context_menu: impl FnMut(MouseEvent) + 'static,
     on_ytdlp_check: impl FnMut(MouseEvent) + 'static,
     mut on_app_check: impl FnMut(MouseEvent) + 'static,
     mut on_app_install: impl FnMut(String) + 'static,
     on_refresh_tools: impl FnMut(MouseEvent) + 'static,
 ) -> Element {
+    let _lv = *lang_version.read();
+    let i = crate::i18n::t;
     let opt = options.read();
     let proxy_val = opt.proxy.clone().unwrap_or_default();
     let limit_rate_val = opt.limit_rate.clone().unwrap_or_default();
@@ -29,6 +32,64 @@ pub fn SettingsModal(
     let download_sections_val = opt.download_sections.clone().unwrap_or_default();
     let subtitle_languages_val = opt.subtitle_languages.clone();
     drop(opt);
+
+    // Pre-computed i18n strings
+    let s_header     = format!("⚙  {}", i("settings"));
+    let s_appear     = format!("🎨  {}", i("appearance"));
+    let s_downloads  = format!("⬇  {}", i("downloads"));
+    let s_presets    = format!("⚡  {}", i("format_presets"));
+    let s_advanced   = format!("⚙️  {}", i("advanced"));
+    let s_system     = format!("🖥  {}", i("system"));
+    let s_app_upd    = format!("🚀  {}", i("app_update"));
+    let s_about_sec  = format!("ℹ  {}", i("about"));
+    let s_light      = format!("☀  {}", i("light"));
+    let s_dark       = format!("🌙  {}", i("dark"));
+    let s_save_pre   = format!("💾 {}", i("save_preset_btn"));
+    let s_theme      = i("theme");
+    let s_language   = i("language");
+    let s_embed_meta = i("embed_metadata");
+    let s_embed_meta_d = i("embed_metadata_desc");
+    let s_embed_thumb = i("embed_thumbnail");
+    let s_embed_thumb_d = i("embed_thumbnail_desc");
+    let s_after_dl   = i("after_download");
+    let s_after_dl_d = i("after_download_desc");
+    let s_do_nothing = i("do_nothing");
+    let s_open_file  = i("open_file");
+    let s_open_folder = i("open_folder_option");
+    let s_auto_cont  = i("auto_continue");
+    let s_auto_cont_d = i("auto_continue_desc");
+    let s_concurrent = i("concurrent_downloads");
+    let s_concurrent_d = i("concurrent_desc");
+    let s_retries    = i("max_retries");
+    let s_retries_d  = i("retries_desc");
+    let s_retries_dis = i("retries_disabled");
+    let _s_no_presets = i("no_presets");
+    let s_save_as    = i("save_as_preset");
+    let _s_preset_name = i("preset_name");
+    let _s_adv_desc   = i("advanced_desc");
+    let s_proxy      = i("proxy");
+    let _s_proxy_d    = i("proxy_desc");
+    let s_speed      = i("speed_limit");
+    let _s_speed_d    = i("speed_limit_desc");
+    let s_fname      = i("filename_template");
+    let _s_fname_d    = i("filename_template_desc");
+    let s_timerange  = i("time_range");
+    let _s_timerange_d = i("time_range_desc");
+    let s_sublangs   = i("subtitle_langs");
+    let _s_sublangs_d = i("subtitle_langs_desc");
+    let s_auto_upd   = i("auto_update");
+    let s_auto_upd_d = i("auto_update_desc");
+    let s_ctx_menu   = i("context_menu");
+    let s_ctx_menu_d = i("context_menu_desc");
+    let s_check_upd  = i("check_updates");
+    let s_done_check = i("done_check");
+    let s_failed     = i("failed");
+    let s_refresh    = i("refresh_tools");
+    let s_bin_status = i("binaries_status");
+    let s_ready      = i("ready");
+    let s_missing    = i("missing");
+    let _s_latest     = i("latest_release");
+    let s_author     = i("author");
 
     rsx! {
         div {
@@ -40,7 +101,7 @@ pub fn SettingsModal(
 
                 div {
                     class: "modal-header",
-                    span { "⚙  Settings" }
+                    span { "{s_header}" }
                     button {
                         class: "modal-close",
                         onclick: move |_| show_settings.set(false),
@@ -52,10 +113,10 @@ pub fn SettingsModal(
                     class: "modal-body",
 
                     // Appearance
-                    div { class: "section-title", "🎨  Appearance" }
+                    div { class: "section-title", "{s_appear}" }
                     div {
                         class: "settings-row",
-                        span { class: "settings-label", "Theme" }
+                        span { class: "settings-label", "{s_theme}" }
                         div {
                             class: "theme-buttons",
                             button {
@@ -67,7 +128,7 @@ pub fn SettingsModal(
                                     c.dark_mode = false;
                                     let _ = c.save();
                                 },
-                                "☀  Light"
+                                "{s_light}"
                             }
                             button {
                                 class: if *dark_mode.read() { "theme-btn active" } else { "theme-btn" },
@@ -78,18 +139,19 @@ pub fn SettingsModal(
                                     c.dark_mode = true;
                                     let _ = c.save();
                                 },
-                                "🌙  Dark"
+                                "{s_dark}"
                             }
                         }
                     }
                     div {
                         class: "settings-row",
-                        span { class: "settings-label", "Language" }
+                        span { class: "settings-label", "{s_language}" }
                         select {
                             class: "select-dropdown",
                             onchange: move |evt| {
                                 let lang = evt.value();
                                 crate::i18n::init(Some(lang));
+                                lang_version.set(crate::i18n::version());
                             },
                             option { value: "en", selected: crate::i18n::current() == crate::i18n::Language::En, "English" }
                             option { value: "ru", selected: crate::i18n::current() == crate::i18n::Language::Ru, "Русский" }
@@ -99,13 +161,13 @@ pub fn SettingsModal(
                     div { class: "settings-divider" }
 
                     // Downloads
-                    div { class: "section-title", "⬇  Downloads" }
+                    div { class: "section-title", "{s_downloads}" }
                     div {
                         class: "settings-row",
                         div {
                             class: "settings-info",
-                            span { class: "settings-label", "Embed metadata" }
-                            span { class: "settings-desc", "Write title, artist, and other tags into the file" }
+                            span { class: "settings-label", "{s_embed_meta}" }
+                            span { class: "settings-desc", "{s_embed_meta_d}" }
                         }
                         div {
                             class: "toggle-container",
@@ -124,8 +186,8 @@ pub fn SettingsModal(
                         class: "settings-row",
                         div {
                             class: "settings-info",
-                            span { class: "settings-label", "Embed thumbnail" }
-                            span { class: "settings-desc", "Use the video thumbnail as cover art" }
+                            span { class: "settings-label", "{s_embed_thumb}" }
+                            span { class: "settings-desc", "{s_embed_thumb_d}" }
                         }
                         div {
                             class: "toggle-container",
@@ -149,8 +211,8 @@ pub fn SettingsModal(
                                 class: "settings-row",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "After download" }
-                                    span { class: "settings-desc", "Action when download completes" }
+                                    span { class: "settings-label", "{s_after_dl}" }
+                                    span { class: "settings-desc", "{s_after_dl_d}" }
                                 }
                                 select {
                                     class: "select-dropdown",
@@ -158,9 +220,9 @@ pub fn SettingsModal(
                                     onchange: move |evt| {
                                         config.write().post_download_action = evt.value();
                                     },
-                                    option { value: "none", selected: action == "none" || action.is_empty(), "Do nothing" }
-                                    option { value: "open_file", selected: action == "open_file", "Open file" }
-                                    option { value: "open_folder", selected: action == "open_folder", "Open folder" }
+                                    option { value: "none", selected: action == "none" || action.is_empty(), "{s_do_nothing}" }
+                                    option { value: "open_file", selected: action == "open_file", "{s_open_file}" }
+                                    option { value: "open_folder", selected: action == "open_folder", "{s_open_folder}" }
                                 }
                             }
                         }
@@ -171,8 +233,8 @@ pub fn SettingsModal(
                         class: "settings-row",
                         div {
                             class: "settings-info",
-                            span { class: "settings-label", "Auto-continue" }
-                            span { class: "settings-desc", "Automatically start next queued download" }
+                            span { class: "settings-label", "{s_auto_cont}" }
+                            span { class: "settings-desc", "{s_auto_cont_d}" }
                         }
                         div {
                             class: "toggle-container",
@@ -196,8 +258,8 @@ pub fn SettingsModal(
                                 class: "settings-row",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "Concurrent downloads" }
-                                    span { class: "settings-desc", "Maximum parallel downloads (1-5)" }
+                                    span { class: "settings-label", "{s_concurrent}" }
+                                    span { class: "settings-desc", "{s_concurrent_d}" }
                                 }
                                 select {
                                     class: "select-dropdown",
@@ -225,8 +287,8 @@ pub fn SettingsModal(
                                 class: "settings-row",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "Max retries" }
-                                    span { class: "settings-desc", "Automatic retries on failure (0-5)" }
+                                    span { class: "settings-label", "{s_retries}" }
+                                    span { class: "settings-desc", "{s_retries_d}" }
                                 }
                                 select {
                                     class: "select-dropdown",
@@ -236,7 +298,7 @@ pub fn SettingsModal(
                                             config.write().max_retries = n.clamp(0, 5);
                                         }
                                     },
-                                    option { value: "0", selected: retries == 0, "0 (disabled)" }
+                                    option { value: "0", selected: retries == 0, "{s_retries_dis}" }
                                     option { value: "1", selected: retries == 1, "1" }
                                     option { value: "2", selected: retries == 2, "2" }
                                     option { value: "3", selected: retries == 3, "3" }
@@ -249,7 +311,7 @@ pub fn SettingsModal(
 
                     // Format Presets
                     div { class: "settings-divider" }
-                    div { class: "section-title", "⚡  Format Presets" }
+                    div { class: "section-title", "{s_presets}" }
                     {
                         let presets = config.read().format_presets.clone();
                         if presets.is_empty() {
@@ -288,7 +350,7 @@ pub fn SettingsModal(
                     }
                     div {
                         class: "settings-row-vertical",
-                        span { class: "settings-label", "Save current settings as preset" }
+                        span { class: "settings-label", "{s_save_as}" }
                         div { class: "preset-save-row",
                             input {
                                 class: "settings-input preset-name-input",
@@ -316,7 +378,7 @@ pub fn SettingsModal(
                                     }
                                     preset_name.set(String::new());
                                 },
-                                "💾 Save as preset"
+                                "{s_save_pre}"
                             }
                         }
                     }
@@ -331,7 +393,7 @@ pub fn SettingsModal(
                         },
                         div {
                             class: "settings-info",
-                            span { class: "settings-label", "⚙️  Advanced Settings" }
+                            span { class: "settings-label", "{s_advanced}" }
                             span { class: "settings-desc", "Configure proxy, speed limit, filename template, etc." }
                         }
                         span {
@@ -346,7 +408,7 @@ pub fn SettingsModal(
                                 class: "settings-row-vertical",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "Proxy Server" }
+                                    span { class: "settings-label", "{s_proxy}" }
                                     span { class: "settings-desc", "Route downloads through a proxy (HTTP/SOCKS5), e.g. socks5://127.0.0.1:1080" }
                                 }
                                 input {
@@ -365,7 +427,7 @@ pub fn SettingsModal(
                                 class: "settings-row-vertical",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "Download speed limit" }
+                                    span { class: "settings-label", "{s_speed}" }
                                     span { class: "settings-desc", "Limit speed to prevent connection saturation, e.g. 50K or 2M" }
                                 }
                                 input {
@@ -384,7 +446,7 @@ pub fn SettingsModal(
                                 class: "settings-row-vertical",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "Filename template" }
+                                    span { class: "settings-label", "{s_fname}" }
                                     span { class: "settings-desc", "Naming template for downloaded files using yt-dlp tags" }
                                 }
                                 input {
@@ -402,7 +464,7 @@ pub fn SettingsModal(
                                 class: "settings-row-vertical",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "Download time range" }
+                                    span { class: "settings-label", "{s_timerange}" }
                                     span { class: "settings-desc", "Download a specific section only, e.g. *00:01:00-00:02:30" }
                                 }
                                 input {
@@ -420,7 +482,7 @@ pub fn SettingsModal(
                                 class: "settings-row-vertical",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "Subtitle languages" }
+                                    span { class: "settings-label", "{s_sublangs}" }
                                     span { class: "settings-desc", "Comma-separated language codes (e.g. en,ru) or 'all'" }
                                 }
                                 input {
@@ -439,7 +501,7 @@ pub fn SettingsModal(
                     div { class: "settings-divider" }
 
                     // System
-                    div { class: "section-title", "🖥  System" }
+                    div { class: "section-title", "{s_system}" }
                     {
                         let auto_update = config.read().auto_update_binaries;
                         rsx! {
@@ -447,8 +509,8 @@ pub fn SettingsModal(
                                 class: "settings-row",
                                 div {
                                     class: "settings-info",
-                                    span { class: "settings-label", "Auto-update binaries" }
-                                    span { class: "settings-desc", "Automatically check for yt-dlp updates on startup" }
+                                    span { class: "settings-label", "{s_auto_upd}" }
+                                    span { class: "settings-desc", "{s_auto_upd_d}" }
                                 }
                                 div {
                                     class: "toggle-container",
@@ -471,8 +533,8 @@ pub fn SettingsModal(
                             class: "settings-row",
                             div {
                                 class: "settings-info",
-                                span { class: "settings-label", "Windows context menu" }
-                                span { class: "settings-desc", "Add \"Download with Rubix\" to the right-click menu" }
+                                span { class: "settings-label", "{s_ctx_menu}" }
+                                span { class: "settings-desc", "{s_ctx_menu_d}" }
                             }
                             div {
                                 class: "toggle-container",
@@ -495,10 +557,10 @@ pub fn SettingsModal(
                             {
                                 match &*ytdlp_update.read() {
                                     UpdateState::UpToDate => rsx! {
-                                        span { class: "status-badge status-success", "Done ✓" }
+                                        span { class: "status-badge status-success", "{s_done_check}" }
                                     },
                                     UpdateState::Error(e) => rsx! {
-                                        span { class: "status-badge status-danger", title: "{e}", "Failed" }
+                                        span { class: "status-badge status-danger", title: "{e}", "{s_failed}" }
                                     },
                                     UpdateState::Working => rsx! {
                                         div { class: "spinner", style: "width: 14px; height: 14px;" }
@@ -511,7 +573,7 @@ pub fn SettingsModal(
                                 title: "Check GitHub for the latest yt-dlp release and download it if a newer version is available. This fixes most download issues caused by YouTube changes.",
                                 disabled: *ytdlp_update.read() == UpdateState::Working,
                                 onclick: on_ytdlp_check,
-                                "Check for updates"
+                                "{s_check_upd}"
                             }
                         }
                     }
@@ -522,11 +584,11 @@ pub fn SettingsModal(
                         rsx! {
                             div {
                                 class: "settings-row",
-                                span { class: "settings-label", "Binaries status" }
+                                span { class: "settings-label", "{s_bin_status}" }
                                 button {
                                     class: "btn",
                                     onclick: on_refresh_tools,
-                                    "Refresh tools"
+                                    "{s_refresh}"
                                 }
                             }
                             div {
@@ -554,7 +616,7 @@ pub fn SettingsModal(
                                         span {
                                             class: "status-text",
                                             style: "font-size: 12px; font-weight: 500;",
-                                            if health.yt_dlp.available { "Ready" } else { "Missing" }
+                                            if health.yt_dlp.available { "{s_ready}" } else { "{s_missing}" }
                                         }
                                     }
                                 }
@@ -581,7 +643,7 @@ pub fn SettingsModal(
                                         span {
                                             class: "status-text",
                                             style: "font-size: 12px; font-weight: 500;",
-                                            if health.ffmpeg.available { "Ready" } else { "Missing" }
+                                            if health.ffmpeg.available { "{s_ready}" } else { "{s_missing}" }
                                         }
                                     }
                                 }
@@ -592,7 +654,7 @@ pub fn SettingsModal(
                     div { class: "settings-divider" }
 
                     // App update
-                    div { class: "section-title", "🚀  App update" }
+                    div { class: "section-title", "{s_app_upd}" }
                     div {
                         class: "settings-row",
                         span { class: "settings-label", "Rubix v{env!(\"CARGO_PKG_VERSION\")}" }
@@ -617,7 +679,7 @@ pub fn SettingsModal(
                                         button {
                                             class: "btn",
                                             onclick: move |evt| on_app_check(evt),
-                                            "Check for updates"
+                                            "{s_check_upd}"
                                         }
                                     }
                                 }
@@ -639,10 +701,10 @@ pub fn SettingsModal(
                     div { class: "settings-divider" }
 
                     // About
-                    div { class: "section-title", "ℹ  About" }
+                    div { class: "section-title", "{s_about_sec}" }
                     div {
                         class: "settings-row",
-                        span { class: "settings-label", "Author" }
+                        span { class: "settings-label", "{s_author}" }
                         a {
                             href: "https://github.com/adxptived",
                             target: "_blank",

@@ -162,7 +162,7 @@ fn start_download_task(
     status.set(AppStatus::Downloading);
     download.set(DownloadState {
         percent: 0.0,
-        status: "Starting...".to_string(),
+        status: rubix::i18n::t("starting").to_string(),
         ..Default::default()
     });
     cancel.reset();
@@ -499,6 +499,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
     let mut binary_health = use_signal(BinaryHealth::default);
     let mut registered = use_signal(|| false);
     let config = use_signal(crate::config::AppConfig::load);
+    let lang_version = use_signal(|| rubix::i18n::version());
+    let _lv = *lang_version.read();
 
     // Debounced config save: track last saved output_dir to avoid
     // redundant writes. A use_effect watches this and saves after 500ms.
@@ -765,7 +767,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 job.status = JobStatus::Done;
 
                                 // Show desktop notification
-                                let title = job.metadata.as_ref().map(|m| m.title.clone()).unwrap_or_else(|| "Video".to_string());
+                                let title = job.metadata.as_ref().map(|m| m.title.clone()).unwrap_or_else(|| rubix::i18n::t("video").to_string());
                                 std::thread::spawn(move || {
                                     let _ = notify_rust::Notification::new()
                                         .summary(rubix::i18n::t("notification_complete"))
@@ -858,7 +860,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                             if is_paused && *active_job_id.read() == Some(job_id) {
                                 download.set(DownloadState {
-                                    status: "Paused".to_string(),
+                                    status: rubix::i18n::t("paused").to_string(),
                                     ..Default::default()
                                 });
                             }
@@ -904,23 +906,22 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         AppMessage::PauseJob(job_id) => {
                             if let Some(job) = jobs.read().iter().find(|job| job.id == job_id) {
                                 job.cancel.pause();
-                                // Save history after pause
                                 save_history(&jobs.read());
-                            save_queue_state(&jobs.read());
                             }
+                            save_queue_state(&jobs.read());
                         }
                         AppMessage::ResumeJob(job_id) => {
                             let job_data = jobs.write().iter_mut().find(|job| job.id == job_id).map(|job| {
                                 job.cancel = JobCancellation::new();
                                 job.status = JobStatus::Downloading;
-                                job.push_diagnostic("Download resumed by user".to_string());
+                                job.push_diagnostic(rubix::i18n::t("resumed_by_user").to_string());
                                 (job.url.clone(), job.options_for_download(), job.cancel.clone())
                             });
                             if let Some((url, opts, cancel)) = job_data {
                                 if *active_job_id.read() == Some(job_id) {
                                     status.set(AppStatus::Downloading);
                                     download.set(DownloadState {
-                                        status: "Resuming...".to_string(),
+                                        status: rubix::i18n::t("resuming").to_string(),
                                         ..Default::default()
                                     });
                                 }
@@ -1034,7 +1035,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     );
                 } else {
                     status.set(AppStatus::Error(
-                        "Clipboard does not contain a valid YouTube link.".to_string(),
+                        rubix::i18n::t("clipboard_invalid").to_string(),
                     ));
                 }
             }
@@ -1062,7 +1063,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     job.cancel.cancel();
                 }
             }
-            download.write().status = "Cancelling…".to_string();
+            download.write().status = rubix::i18n::t("cancelling").to_string();
         }
     };
 
@@ -1193,7 +1194,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
             let file = rfd::AsyncFileDialog::new()
                 .add_filter("Text files", &["txt"])
                 .add_filter("All files", &["*"])
-                .set_title("Import YouTube URLs from file")
+                .set_title(rubix::i18n::t("import_file_title"))
                 .pick_file()
                 .await;
             if let Some(handle) = file {
@@ -1202,7 +1203,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         let urls = util::parse_batch_input(&content, Some(50));
                         if urls.is_empty() {
                             status.set(AppStatus::Error(
-                                "No valid YouTube URLs found in the file.".to_string(),
+                                rubix::i18n::t("no_urls_in_file").to_string(),
                             ));
                         } else {
                             let first = urls[0].clone();
@@ -1233,7 +1234,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     }
                     Err(e) => {
                         status.set(AppStatus::Error(
-                            format!("Failed to read file: {e}"),
+                            format!("{}: {e}", rubix::i18n::t("file_read_error")),
                         ));
                     }
                 }
@@ -1389,7 +1390,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     class: "header-actions",
                     button {
                         class: if *show_queue.read() { "settings-trigger active" } else { "settings-trigger" },
-                        title: "Queue & history",
+                        title: rubix::i18n::t("queue_history"),
                         onclick: move |_| {
                             let next_val = !*show_queue.read();
                             show_queue.set(next_val);
@@ -1398,7 +1399,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     }
                     button {
                         class: if *show_settings.read() { "settings-trigger active" } else { "settings-trigger" },
-                        title: "Settings (Esc to close)",
+                        title: rubix::i18n::t("settings_esc"),
                         onclick: move |_| {
                             let next_val = !*show_settings.read();
                             show_settings.set(next_val);
@@ -1419,7 +1420,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         class: "url-input",
                         r#type: "text",
                         value: "{url}",
-                        placeholder: "Paste a YouTube link…",
+                        placeholder: rubix::i18n::t("url_placeholder"),
                         disabled: is_downloading,
                         oninput: move |evt| url.set(evt.value()),
                         onkeydown: {
@@ -1448,9 +1449,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     button {
                         class: "btn",
                         disabled: is_downloading,
-                        title: "Paste a YouTube link from the clipboard",
+                        title: rubix::i18n::t("paste_tooltip"),
                         onclick: on_paste_btn_click,
-                        "Paste"
+                        {rubix::i18n::t("paste")}
                     }
                 }
 
@@ -1464,8 +1465,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             onclick: move |evt| evt.stop_propagation(),
                             div {
                                 class: "modal-header",
-                                span { "☰  Queue & history" }
-                                span { class: "queue-count", "{jobs.read().len()} items" }
+                                span { {format!("☰  {}", rubix::i18n::t("queue_history"))} }
+                                span { class: "queue-count", {format!("{} {}", jobs.read().len(), rubix::i18n::t("items"))} }
                                 button {
                                     class: "modal-close",
                                     onclick: move |_| show_queue.set(false),
@@ -1512,7 +1513,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                         download.set(DownloadState {
                                                             percent: job.progress.percent,
                                                             status: if job.status == JobStatus::Paused {
-                                                                "Paused".to_string()
+                                                                rubix::i18n::t("paused").to_string()
                                                             } else {
                                                                 job.progress.status.clone()
                                                             },
@@ -1528,8 +1529,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                             // Show full Ready UI for Done jobs so user can
                                                             // change options and re-download
                                                             JobStatus::Done => AppStatus::Ready,
-                                                            JobStatus::Failed => AppStatus::Error(job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
-                                                            JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
+                                                            JobStatus::Failed => AppStatus::Error(job.error.clone().unwrap_or_else(|| rubix::i18n::t("download_failed").to_string())),
+                                                            JobStatus::Cancelled => AppStatus::Error(rubix::i18n::t("download_cancelled").to_string()),
                                                             JobStatus::Paused => AppStatus::Downloading,
                                                         });
                                                         // Re-fetch metadata if stored metadata is incomplete
@@ -1575,7 +1576,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 if job.status == JobStatus::Failed || job.status == JobStatus::Cancelled {
                                                     button {
                                                         class: "queue-retry-btn",
-                                                        title: "Retry download",
+                                                        title: rubix::i18n::t("retry_download"),
                                                         onclick: move |evt: MouseEvent| {
                                                             evt.stop_propagation();
                                                             let tx_retry = tx_for_retry.clone();
@@ -1589,7 +1590,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 if job.status == JobStatus::Done {
                                                     button {
                                                         class: "queue-retry-btn",
-                                                        title: "Download again",
+                                                        title: rubix::i18n::t("download_again"),
                                                         onclick: move |evt: MouseEvent| {
                                                             evt.stop_propagation();
                                                             let job_data = jobs.read().iter().find(|j| j.id == job_id).map(|j| (j.url.clone(), j.options.clone()));
@@ -1642,7 +1643,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 let dl_state = DownloadState {
                                                                     percent: next_job.progress.percent,
                                                                     status: if next_job.status == JobStatus::Paused {
-                                                                        "Paused".to_string()
+                                                                        rubix::i18n::t("paused").to_string()
                                                                     } else {
                                                                         next_job.progress.status.clone()
                                                                     },
@@ -1656,8 +1657,8 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                     JobStatus::Ready => AppStatus::Ready,
                                                                     JobStatus::Downloading => AppStatus::Downloading,
                                                                     JobStatus::Done => AppStatus::Done,
-                                                                    JobStatus::Failed => AppStatus::Error(next_job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
-                                                                    JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
+                                                                    JobStatus::Failed => AppStatus::Error(next_job.error.clone().unwrap_or_else(|| rubix::i18n::t("download_failed").to_string())),
+                                                                    JobStatus::Cancelled => AppStatus::Error(rubix::i18n::t("download_cancelled").to_string()),
                                                                     JobStatus::Paused => AppStatus::Downloading,
                                                                 };
 
@@ -1741,17 +1742,17 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 div {
                                     class: "shortcut-row",
                                     span { class: "kbd", "Ctrl+V" }
-                                    span { class: "shortcut-desc", "Paste & fetch" }
+                                    span { class: "shortcut-desc", {rubix::i18n::t("paste_fetch")} }
                                 }
                                 div {
                                     class: "shortcut-row",
                                     span { class: "kbd", "Paste" }
-                                    span { class: "shortcut-desc", "Paste & fetch" }
+                                    span { class: "shortcut-desc", {rubix::i18n::t("paste_fetch")} }
                                 }
                                 div {
                                     class: "shortcut-row",
                                     span { class: "kbd", "Enter" }
-                                    span { class: "shortcut-desc", "Fetch after typing" }
+                                    span { class: "shortcut-desc", {rubix::i18n::t("fetch_after_typing")} }
                                 }
                             }
                         }
@@ -1765,7 +1766,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             button {
                                 class: "btn",
                                 onclick: on_retry_metadata,
-                                "Retry metadata"
+                                {rubix::i18n::t("retry_metadata")}
                             }
                         }
                     },
@@ -1783,7 +1784,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         let channel_name = meta.channel.clone().or_else(|| meta.uploader.clone());
                         let duration_str = meta.duration.map(util::format_duration);
                         let is_show_playlist = *show_playlist.read();
-                        let playlist_toggle_text = if is_show_playlist { "▾  Hide videos" } else { "▸  Show videos" };
+                        let playlist_toggle_text = if is_show_playlist { format!("▾  {}", rubix::i18n::t("hide_videos")) } else { format!("▸  {}", rubix::i18n::t("show_videos")) };
 
                         let playlist_rows = if is_show_playlist && meta.entries.is_some() {
                             meta.entries.as_ref().unwrap().iter().enumerate().map(|(idx, entry)| {
@@ -1836,7 +1837,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     class: "card metadata-hero",
                                     div {
                                         class: "thumbnail-container",
-                                        title: "Click to save the preview image",
+                                        title: rubix::i18n::t("save_preview_tooltip"),
                                         onclick: on_thumb_click,
 
                                         if let Some(src) = thumb_src {
@@ -1850,7 +1851,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     "{thumb_badge_text}"
                                                 }
                                                 if thumb_saved {
-                                                    div { class: "thumbnail-badge", "Saved ✓" }
+                                                    div { class: "thumbnail-badge", {rubix::i18n::t("saved_check")} }
                                                 }
                                             }}
                                         } else {
@@ -1924,7 +1925,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 show_more_actions.set(false);
                                                                 on_retry_metadata(evt);
                                                             },
-                                                            "🔄 Retry metadata"
+                                                            {format!("🔄 {}", rubix::i18n::t("retry_metadata"))}
                                                         }
                                                         div {
                                                             class: "dropdown-item",
@@ -1932,7 +1933,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 show_more_actions.set(false);
                                                                 on_retry_thumbnail(evt);
                                                             },
-                                                            "🖼️ Retry thumbnail"
+                                                            {format!("🖼️ {}", rubix::i18n::t("retry_thumbnail"))}
                                                         }
                                                         div {
                                                             class: "dropdown-item",
@@ -1958,7 +1959,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                     );
                                                                 }
                                                             },
-                                                            "📂 Import URLs from file"
+                                                            {format!("📂 {}", rubix::i18n::t("import_urls"))}
                                                         }
                                                     }
                                                 }
@@ -1987,7 +1988,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                     }
                                                                 }
                                                             },
-                                                            "All"
+                                                            {rubix::i18n::t("all")}
                                                         }
                                                         button {
                                                             class: "btn btn-small",
@@ -1998,7 +1999,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                     }
                                                                 }
                                                             },
-                                                            "None"
+                                                            {rubix::i18n::t("none")}
                                                         }
                                                     }
                                                 }
@@ -2043,7 +2044,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                         // Preview button — load video in main view
                                                                         button {
                                                                             class: "playlist-action-btn",
-                                                                            title: "Preview this video",
+                                                                            title: rubix::i18n::t("preview_video"),
                                                                             onclick: move |evt| {
                                                                                 evt.stop_propagation();
                                                                                 queue_and_fetch_url(
@@ -2067,7 +2068,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                         // Quick download button — download with current settings
                                                                         button {
                                                                             class: "playlist-action-btn playlist-quick-download",
-                                                                            title: "Quick download with current settings",
+                                                                            title: rubix::i18n::t("quick_download"),
                                                                             onclick: move |evt| {
                                                                                 evt.stop_propagation();
                                                                                 let dl_url = entry_url_dl.clone();
@@ -2115,7 +2116,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     class: "options-section presets-section",
                                                     div {
                                                         class: "presets-row",
-                                                        span { class: "presets-label", "Preset: " }
+                                                        span { class: "presets-label", {format!("{} ", rubix::i18n::t("preset_label"))} }
                                                         select {
                                                             class: "select-dropdown presets-select",
                                                             onchange: move |evt| {
@@ -2144,7 +2145,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     }
                                     div {
                                         class: "options-section",
-                                        div { class: "section-title", "Mode" }
+                                        div { class: "section-title", {rubix::i18n::t("mode")} }
                                         div {
                                             class: "radio-group",
                                             label {
@@ -2156,7 +2157,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     checked: is_video_and_audio,
                                                     onchange: move |_| change_download_mode(options, DownloadMode::VideoAndAudio)
                                                 }
-                                                "Video + Audio"
+                                                {rubix::i18n::t("video_audio")}
                                             }
                                             label {
                                                 class: "radio-label",
@@ -2167,7 +2168,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     checked: is_audio_only,
                                                     onchange: move |_| change_download_mode(options, DownloadMode::AudioOnly)
                                                 }
-                                                "Audio only"
+                                                {rubix::i18n::t("audio_only")}
                                             }
                                             label {
                                                 class: "radio-label",
@@ -2178,13 +2179,13 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     checked: is_video_only,
                                                     onchange: move |_| change_download_mode(options, DownloadMode::VideoOnly)
                                                 }
-                                                "Video only"
+                                                {rubix::i18n::t("video_only")}
                                             }
                                         }
                                     }
                                     div {
                                         class: "options-section",
-                                        div { class: "section-title", "Quality & Format" }
+                                        div { class: "section-title", {rubix::i18n::t("quality_format")} }
                                         div {
                                             class: "combobox-row",
                                             if is_not_audio_only {
@@ -2233,12 +2234,12 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                             span { style: "flex-grow: 1;" }
                                             div {
                                                 class: "toggle-container",
-                                                title: "Download subtitles: fetch and embed all available subtitle tracks",
+                                                title: rubix::i18n::t("subtitles_tooltip"),
                                                 onclick: move |_| {
                                                     let val = options.read().download_subtitles;
                                                     options.write().download_subtitles = !val;
                                                 },
-                                                span { class: "toggle-label", "Sub" }
+                                                span { class: "toggle-label", {rubix::i18n::t("subtitles")} }
                                                 div {
                                                     class: if is_download_subtitles { "toggle-switch active" } else { "toggle-switch" },
                                                     div { class: "toggle-knob" }
@@ -2248,7 +2249,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     }
                                     div {
                                         class: "options-section",
-                                        div { class: "section-title", "Save to" }
+                                        div { class: "section-title", {rubix::i18n::t("save_to")} }
                                         div {
                                             class: "input-bar",
                                             input {
@@ -2264,7 +2265,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                         options.write().output_dir = folder.path().to_string_lossy().to_string();
                                                     }
                                                 },
-                                                "Browse…"
+                                                {rubix::i18n::t("browse")}
                                             }
                                         }
                                     }
@@ -2274,7 +2275,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 button {
                                     class: "btn btn-primary btn-large",
                                     onclick: on_download_click,
-                                    "⬇  Download"
+                                    {format!("⬇  {}", rubix::i18n::t("download"))}
                                 }
                             }
                         }
@@ -2285,7 +2286,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     div {
                                         class: "progress-header",
                                         div { class: "spinner" }
-                                        div { class: "progress-title", "Preparing…" }
+                                        div { class: "progress-title", {rubix::i18n::t("preparing")} }
                                     }
                                 }
                             }
@@ -2310,7 +2311,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                     }
                                     div {
                                         class: "progress-text",
-                                        if is_preparing { "Preparing…" } else { "{d.percent:.1}%" }
+                                        if is_preparing { {rubix::i18n::t("preparing")} } else { "{d.percent:.1}%" }
                                     }
                                 }
                                 if !is_preparing && (!d.speed.is_empty() || !d.eta.is_empty() || !d.size.is_empty()) {
@@ -2319,7 +2320,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         if !d.speed.is_empty() {
                                             div {
                                                 class: "stat-item",
-                                                span { class: "stat-label", "Speed" }
+                                                span { class: "stat-label", {rubix::i18n::t("speed")} }
                                                 span { class: "stat-value", "{d.speed}" }
                                             }
                                         }
@@ -2333,7 +2334,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         if !d.size.is_empty() {
                                             div {
                                                 class: "stat-item",
-                                                span { class: "stat-label", "Size" }
+                                                span { class: "stat-label", {rubix::i18n::t("size")} }
                                                 span { class: "stat-value", "{d.size}" }
                                             }
                                         }
@@ -2343,7 +2344,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             button {
                                 class: "btn btn-danger btn-large",
                                 onclick: on_cancel_click,
-                                "✕ Cancel"
+                                {format!("✕ {}", rubix::i18n::t("cancel"))}
                             }
                             if let Some(job_id) = *active_job_id.read() {
                                 {
@@ -2360,7 +2361,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 onclick: move |_| {
                                                     let _ = tx_resume.send(AppMessage::ResumeJob(job_id));
                                                 },
-                                                "Resume"
+                                                {rubix::i18n::t("resume")}
                                             }
                                         }
                                     } else {
@@ -2371,7 +2372,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 onclick: move |_| {
                                                     let _ = tx_pause.send(AppMessage::PauseJob(job_id));
                                                 },
-                                                "Pause"
+                                                {rubix::i18n::t("pause")}
                                             }
                                         }
                                     }
@@ -2455,7 +2456,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 class: "card",
                                 div {
                                     class: "options-section",
-                                    div { class: "section-title", "Download again" }
+                                    div { class: "section-title", {rubix::i18n::t("download_again_section")} }
                                     div {
                                         class: "options-row-compact",
                                         select {
@@ -2482,7 +2483,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             button {
                                 class: "btn btn-primary btn-large",
                                 onclick: on_download_click,
-                                "⬇  Download again"
+                                {format!("⬇  {}", rubix::i18n::t("download_again"))}
                             }
                             button {
                                 class: "btn",
@@ -2502,24 +2503,24 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 class: "btn btn-large",
                                 style: "width: 160px; margin-top: 8px;",
                                 onclick: on_retry_click,
-                                "Retry"
+                                {rubix::i18n::t("retry")}
                             }
                             div {
                                 style: "display: flex; gap: 8px; margin-top: 8px;",
                                 button {
                                     class: "btn btn-small",
                                     onclick: on_copy_error_click,
-                                    "Copy error"
+                                    {rubix::i18n::t("copy_error")}
                                 }
                                 button {
                                     class: "btn btn-small",
                                     onclick: on_edit_url_click,
-                                    "Edit URL"
+                                    {rubix::i18n::t("edit_url")}
                                 }
                                 button {
                                     class: "btn btn-small",
                                     onclick: on_dismiss_click,
-                                    "Dismiss"
+                                    {rubix::i18n::t("dismiss")}
                                 }
                             }
                         }
@@ -2536,18 +2537,18 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 class: "diagnostics-card",
                                 div {
                                     class: "queue-title",
-                                    span { "yt-dlp diagnostics" }
+                                    span { {rubix::i18n::t("diagnostics")} }
                                     div {
                                         style: "display: flex; gap: 6px;",
                                         button {
                                             class: "btn btn-small",
                                             onclick: on_copy_diagnostics,
-                                            "Copy"
+                                            {rubix::i18n::t("copy")}
                                         }
                                         button {
                                             class: "btn btn-small",
                                             onclick: on_dismiss_diagnostics,
-                                            "Close"
+                                            {rubix::i18n::t("close")}
                                         }
                                     }
                                 }
@@ -2573,6 +2574,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     binary_health,
                     ytdlp_update,
                     app_update,
+                    lang_version,
                     on_toggle_context_menu,
                     on_ytdlp_check,
                     on_app_check,
