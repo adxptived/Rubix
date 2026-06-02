@@ -2,7 +2,7 @@ use crate::app_state::{AppMessage, AppStatus, DownloadState, UpdateState};
 use crate::clipboard::{read_clipboard, write_clipboard};
 use crate::core::download::{start_download_with_title, JobCancellation};
 use crate::core::metadata::{fetch_metadata, VideoMetadata};
-use crate::queue::{load_history, save_history, BinaryHealth, DownloadJob, JobStatus};
+use crate::queue::{load_history, save_history, load_queue_state, save_queue_state, BinaryHealth, DownloadJob, JobStatus};
 use crate::ui::options::{DownloadMode, DownloadOptions};
 use crate::util;
 use base64::Engine;
@@ -568,6 +568,28 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 jobs.set(loaded_jobs);
             }
 
+            // Load unfinished downloads from queue state
+            let queue_state = load_queue_state();
+            if !queue_state.is_empty() {
+                let mut current_jobs = jobs.write();
+                for entry in &queue_state {
+                    let id = *next_job_id.peek();
+                    next_job_id.set(id + 1);
+                    let mut job = DownloadJob::new(id, entry.url.clone(), entry.options.clone());
+                    job.status = match entry.status {
+                        JobStatus::Downloading | JobStatus::Fetching => JobStatus::Queued,
+                        other => other,
+                    };
+                    if let Some(ref title) = entry.title {
+                        job.metadata = Some(VideoMetadata {
+                            title: title.clone(),
+                            ..Default::default()
+                        });
+                    }
+                    current_jobs.push(job);
+                }
+            }
+
             refresh_binary_health(tx_for_effect.clone());
 
             // Check context menu registration asynchronously
@@ -785,6 +807,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                             // Save history after successful download
                             save_history(&jobs.read());
+                            save_queue_state(&jobs.read());
                             // Start next jobs if we have available slots
                             start_next_if_available(jobs, tx.clone(), status, download);
                         }
@@ -841,6 +864,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                             // Save history after error/pause
                             save_history(&jobs.read());
+                            save_queue_state(&jobs.read());
                             // Free concurrency slot: start next queued download
                             // if the failed job is not being auto-retried.
                             if is_cancelled || is_paused || {
@@ -882,6 +906,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 job.cancel.pause();
                                 // Save history after pause
                                 save_history(&jobs.read());
+                            save_queue_state(&jobs.read());
                             }
                         }
                         AppMessage::ResumeJob(job_id) => {
@@ -1220,12 +1245,29 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     show_more_actions.set(false);
                 }
             },
-            onkeydown: move |evt| {
-                if evt.key() == Key::Escape {
-                    if *show_settings.read() {
-                        show_settings.set(false);
-                    } else {
-                        dioxus::desktop::use_window().close();
+            onkeydown: {
+                let tx = tx.clone();
+                move |evt: KeyboardEvent| {
+                    if evt.key() == Key::Escape {
+                        if *show_settings.read() {
+                            show_settings.set(false);
+                        } else if *show_queue.read() {
+                            show_queue.set(false);
+                        } else {
+                            dioxus::desktop::use_window().close();
+                        }
+                    }
+                    // Space to pause/resume active download
+                    if evt.key() == Key::Character(" ".to_string()) {
+                        if let Some(job_id) = *active_job_id.read() {
+                            if let Some(job) = jobs.read().iter().find(|j| j.id == job_id) {
+                                if job.status == JobStatus::Downloading {
+                                    let _ = tx.send(AppMessage::PauseJob(job_id));
+                                } else if job.status == JobStatus::Paused {
+                                    let _ = tx.send(AppMessage::ResumeJob(job_id));
+                                }
+                            }
+                        }
                     }
                 }
             },

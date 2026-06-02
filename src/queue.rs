@@ -286,6 +286,68 @@ pub fn history_path() -> PathBuf {
     PathBuf::from(appdata).join("Rubix").join("history.json")
 }
 
+/// Path for the queue state file (unfinished downloads).
+fn queue_state_path() -> PathBuf {
+    let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(appdata).join("Rubix").join("queue_state.json")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueueStateEntry {
+    pub url: String,
+    pub status: JobStatus,
+    pub title: Option<String>,
+    pub options: crate::ui::options::DownloadOptions,
+}
+
+/// Save unfinished downloads (Queued, Fetching, Ready, Paused) to disk.
+pub fn save_queue_state(jobs: &[DownloadJob]) {
+    let entries: Vec<QueueStateEntry> = jobs
+        .iter()
+        .filter(|job| {
+            matches!(
+                job.status,
+                JobStatus::Queued | JobStatus::Fetching | JobStatus::Ready | JobStatus::Paused
+            )
+        })
+        .map(|job| QueueStateEntry {
+            url: job.url.clone(),
+            status: job.status,
+            title: job.metadata.as_ref().map(|m| m.title.clone()),
+            options: job.options.clone(),
+        })
+        .collect();
+
+    let path = queue_state_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    if let Ok(json) = serde_json::to_string_pretty(&entries) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+/// Load unfinished downloads from disk.
+pub fn load_queue_state() -> Vec<QueueStateEntry> {
+    let path = queue_state_path();
+    if !path.exists() {
+        return Vec::new();
+    }
+    match std::fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str(&content).unwrap_or_else(|_| Vec::new()),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Clear the queue state file after all downloads are done.
+pub fn clear_queue_state() {
+    let path = queue_state_path();
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 pub fn load_history() -> Vec<HistoryEntry> {
     let path = history_path();
     if !path.exists() {
