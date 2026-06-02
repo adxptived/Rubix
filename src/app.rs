@@ -83,9 +83,9 @@ fn trigger_fetch(
     thumb_saved_to: &mut Signal<Option<String>>,
     show_playlist: &mut Signal<bool>,
 ) {
-    if util::parse_video_url(&url_val).is_none() {
+    if util::parse_youtube_url(&url_val).is_none() {
         status.set(AppStatus::Error(
-            "Please enter a valid YouTube video link.".to_string(),
+            "Please enter a valid YouTube video or playlist link.".to_string(),
         ));
         return;
     }
@@ -358,7 +358,7 @@ fn queue_and_fetch_url(
     // as a single URL if no valid URLs are found.
     let urls = util::parse_batch_input(&url_val, Some(50));
     let urls = if urls.is_empty() {
-        if util::parse_video_url(&url_val).is_some() {
+        if util::parse_youtube_url(&url_val).is_some() {
             vec![url_val.trim().to_string()]
         } else {
             vec![url_val]
@@ -935,7 +935,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                 let clipboard_text = read_clipboard();
                 if *focused.read() && watcher.just_triggered(clipboard_text.as_deref()) {
                     if let Some(text) = clipboard_text {
-                        if util::parse_video_url(&text).is_some() {
+                        if util::parse_youtube_url(&text).is_some() {
                             url.set(text.clone());
                             queue_and_fetch_url(
                                 text,
@@ -980,7 +980,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
         let tx = tx.clone();
         move |_| {
             if let Some(text) = read_clipboard() {
-                if util::parse_video_url(&text).is_some() {
+                if util::parse_youtube_url(&text).is_some() {
                     url.set(text.clone());
                     queue_and_fetch_url(
                         text,
@@ -1231,7 +1231,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     // typically in the clipboard after a drag from a browser.
                     if let Some(text) = read_clipboard() {
                         let text = text.trim().to_string();
-                        if util::parse_video_url(&text).is_some() {
+                        if util::parse_youtube_url(&text).is_some() {
                             url.set(text.clone());
                             queue_and_fetch_url(
                                 text,

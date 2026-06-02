@@ -55,6 +55,30 @@ fn is_time_token(t: &str) -> bool {
         .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// Accepts both video URLs and playlist URLs. Returns the trimmed URL
+/// if it's a valid YouTube video or playlist link.
+pub fn parse_youtube_url(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if !is_valid_youtube_url(trimmed) {
+        return None;
+    }
+    // Accept if it has a video ID or a playlist list= parameter
+    if extract_youtube_id(trimmed).is_some() {
+        return Some(trimmed.to_string());
+    }
+    // Check for playlist URL (has list= query parameter)
+    if let Ok(url) = url::Url::parse(trimmed) {
+        if url.query_pairs().any(|(key, _)| key == "list") {
+            return Some(trimmed.to_string());
+        }
+        // Also accept /playlist/ path
+        if url.path().starts_with("/playlist") {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
 /// Like `is_valid_youtube_url`, but also requires an extractable 11-char id.
 /// This guards `yt-dlp` from being handed a home-page URL that *looks*
 /// valid but has no specific video to act on.
@@ -84,10 +108,15 @@ pub fn parse_batch_input(text: &str, max_urls: Option<usize>) -> Vec<String> {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        // Validate that this line contains a YouTube URL with an extractable ID
-        // Deduplicate by video ID to catch duplicate URLs in different forms
+        // Accept video URLs (deduplicate by video ID) and playlist URLs
         if let Some(id) = extract_youtube_id(trimmed) {
             if seen.insert(id) {
+                urls.push(trimmed.to_string());
+            }
+        } else if parse_youtube_url(trimmed).is_some() {
+            // Playlist URL — deduplicate by full URL
+            let key = format!("playlist:{trimmed}");
+            if seen.insert(key) {
                 urls.push(trimmed.to_string());
             }
         }
