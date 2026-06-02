@@ -1188,6 +1188,15 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     }
                 }
                 button {
+                    class: if *show_queue.read() { "settings-trigger active" } else { "settings-trigger" },
+                    title: "Queue & history",
+                    onclick: move |_| {
+                        let next_val = !*show_queue.read();
+                        show_queue.set(next_val);
+                    },
+                    "☰"
+                }
+                button {
                     class: if *show_settings.read() { "settings-trigger active" } else { "settings-trigger" },
                     title: "Settings (Esc to close)",
                     onclick: move |_| {
@@ -1244,167 +1253,174 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                     }
                 }
 
-                if jobs.read().len() > 1 {
+                // Queue & History Modal
+                if *show_queue.read() {
                     div {
-                        class: if *show_queue.read() { "queue-panel" } else { "queue-panel collapsed" },
+                        class: "modal-backdrop open",
+                        onclick: move |_| show_queue.set(false),
                         div {
-                            class: "queue-title",
-                            onclick: move |_| {
-                                let current = *show_queue.peek();
-                                show_queue.set(!current);
-                            },
-                            span { class: "queue-title-text", "Queue & history" }
-                            span { class: "queue-count", "{jobs.read().len()} items" }
-                            span { class: "queue-title-arrow", "▼" }
-                        }
-                        div {
-                            class: "queue-list",
-                            {
-                                jobs.read().iter().rev().map(|job| {
-                                    let job_id = job.id;
-                                    let is_active = *active_job_id.read() == Some(job_id);
-                                    let status_text = format!("{:?}", job.status);
-                                    let status_class = match job.status {
-                                        JobStatus::Queued => "queued",
-                                        JobStatus::Fetching => "fetching",
-                                        JobStatus::Ready => "ready",
-                                        JobStatus::Downloading => "downloading",
-                                        JobStatus::Paused => "paused",
-                                        JobStatus::Done => "done",
-                                        JobStatus::Failed => "failed",
-                                        JobStatus::Cancelled => "cancelled",
-                                    };
-                                    let title = job.metadata.as_ref().map(|m| util::clamp_title(&m.title, 36)).unwrap_or_else(|| util::clamp_title(&job.url, 36));
-                                    let selected_count = job.selected_or_all_playlist_items().len();
-                                    let playlist_count = job.playlist_count();
-                                    let tx_for_retry = tx.clone();
-                                    rsx! {
-                                        div {
-                                            key: "{job_id}",
-                                            class: if is_active { "queue-row active" } else { "queue-row" },
-                                            onclick: move |_| {
-                                                active_job_id.set(Some(job_id));
-                                                show_more_actions.set(false);
-                                                if let Some(job) = jobs.read().iter().find(|job| job.id == job_id) {
-                                                    url.set(job.url.clone());
-                                                    metadata.set(job.metadata.clone());
-                                                    thumbnail_base64.set(job.thumbnail_base64.clone());
-                                                    thumbnail_bytes.set(job.thumbnail_bytes.clone());
-                                                    options.set(job.options.clone());
-                                                    download.set(DownloadState {
-                                                        percent: job.progress.percent,
-                                                        status: if job.status == JobStatus::Paused {
-                                                            "Paused".to_string()
-                                                        } else {
-                                                            job.progress.status.clone()
-                                                        },
-                                                        speed: job.progress.speed.clone(),
-                                                        eta: job.progress.eta.clone(),
-                                                        size: job.progress.size_str.clone(),
-                                                    });
-                                                    status.set(match job.status {
-                                                        JobStatus::Queued => AppStatus::Idle,
-                                                        JobStatus::Fetching => AppStatus::Fetching,
-                                                        JobStatus::Ready => AppStatus::Ready,
-                                                        JobStatus::Downloading => AppStatus::Downloading,
-                                                        JobStatus::Done => AppStatus::Done,
-                                                        JobStatus::Failed => AppStatus::Error(job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
-                                                        JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
-                                                        JobStatus::Paused => AppStatus::Downloading,
-                                                    });
-                                                }
-                                            },
-                                            div { class: format!("queue-status-dot {}", status_class) }
-                                            span { class: "queue-name", "{title}" }
-                                            span { class: format!("queue-status-badge {}", status_class), "{status_text}" }
-                                            if playlist_count > 0 {
-                                                span { class: "queue-count", "{selected_count}/{playlist_count}" }
-                                            }
-                                            if job.status == JobStatus::Failed || job.status == JobStatus::Cancelled {
-                                                button {
-                                                    class: "queue-retry-btn",
-                                                    title: "Retry download",
-                                                    onclick: move |evt: MouseEvent| {
-                                                        evt.stop_propagation();
-                                                        let tx_retry = tx_for_retry.clone();
-                                                        spawn(async move {
-                                                            let _ = tx_retry.send(AppMessage::RetryJob(job_id)).await;
+                            class: "modal-window queue-modal",
+                            onclick: move |evt| evt.stop_propagation(),
+                            div {
+                                class: "modal-header",
+                                span { "☰  Queue & history" }
+                                span { class: "queue-count", "{jobs.read().len()} items" }
+                                button {
+                                    class: "modal-close",
+                                    onclick: move |_| show_queue.set(false),
+                                    "×"
+                                }
+                            }
+                            div {
+                                class: "modal-body queue-list",
+                                {
+                                    jobs.read().iter().rev().map(|job| {
+                                        let job_id = job.id;
+                                        let is_active = *active_job_id.read() == Some(job_id);
+                                        let status_text = format!("{:?}", job.status);
+                                        let status_class = match job.status {
+                                            JobStatus::Queued => "queued",
+                                            JobStatus::Fetching => "fetching",
+                                            JobStatus::Ready => "ready",
+                                            JobStatus::Downloading => "downloading",
+                                            JobStatus::Paused => "paused",
+                                            JobStatus::Done => "done",
+                                            JobStatus::Failed => "failed",
+                                            JobStatus::Cancelled => "cancelled",
+                                        };
+                                        let title = job.metadata.as_ref().map(|m| util::clamp_title(&m.title, 36)).unwrap_or_else(|| util::clamp_title(&job.url, 36));
+                                        let selected_count = job.selected_or_all_playlist_items().len();
+                                        let playlist_count = job.playlist_count();
+                                        let tx_for_retry = tx.clone();
+                                        rsx! {
+                                            div {
+                                                key: "{job_id}",
+                                                class: if is_active { "queue-row active" } else { "queue-row" },
+                                                onclick: move |_| {
+                                                    active_job_id.set(Some(job_id));
+                                                    show_more_actions.set(false);
+                                                    show_queue.set(false);
+                                                    if let Some(job) = jobs.read().iter().find(|job| job.id == job_id) {
+                                                        url.set(job.url.clone());
+                                                        metadata.set(job.metadata.clone());
+                                                        thumbnail_base64.set(job.thumbnail_base64.clone());
+                                                        thumbnail_bytes.set(job.thumbnail_bytes.clone());
+                                                        options.set(job.options.clone());
+                                                        download.set(DownloadState {
+                                                            percent: job.progress.percent,
+                                                            status: if job.status == JobStatus::Paused {
+                                                                "Paused".to_string()
+                                                            } else {
+                                                                job.progress.status.clone()
+                                                            },
+                                                            speed: job.progress.speed.clone(),
+                                                            eta: job.progress.eta.clone(),
+                                                            size: job.progress.size_str.clone(),
                                                         });
-                                                    },
-                                                    "↻"
-                                                }
-                                            }
-                                            button {
-                                                class: "queue-remove-btn",
-                                                onclick: move |evt| {
-                                                    evt.stop_propagation();
-                                                    let is_active = *active_job_id.read() == Some(job_id);
-                                                    if is_active {
-                                                        if let Some(job) = jobs.write().iter_mut().find(|j| j.id == job_id) {
-                                                            job.cancel.cancel();
-                                                        }
-                                                        status.set(AppStatus::Idle);
-                                                        url.set(String::new());
-                                                        metadata.set(None);
-                                                        thumbnail_base64.set(None);
-                                                        thumbnail_bytes.set(None);
-                                                        thumb_saved_to.set(None);
-                                                        active_job_id.set(None);
-                                                    }
-
-                                                    let mut w = jobs.write();
-                                                    if let Some(pos) = w.iter().position(|job| job.id == job_id) {
-                                                        w.remove(pos);
-                                                    }
-
-                                                    if is_active && !w.is_empty() {
-                                                        if let Some(next_job) = w.last() {
-                                                            let next_id = next_job.id;
-                                                            let url_clone = next_job.url.clone();
-                                                            let metadata_clone = next_job.metadata.clone();
-                                                            let thumb_b64 = next_job.thumbnail_base64.clone();
-                                                            let thumb_bytes = next_job.thumbnail_bytes.clone();
-                                                            let options_clone = next_job.options.clone();
-                                                            let dl_state = DownloadState {
-                                                                percent: next_job.progress.percent,
-                                                                status: if next_job.status == JobStatus::Paused {
-                                                                    "Paused".to_string()
-                                                                } else {
-                                                                    next_job.progress.status.clone()
-                                                                },
-                                                                speed: next_job.progress.speed.clone(),
-                                                                eta: next_job.progress.eta.clone(),
-                                                                size: next_job.progress.size_str.clone(),
-                                                            };
-                                                            let app_status = match next_job.status {
-                                                                JobStatus::Queued => AppStatus::Idle,
-                                                                JobStatus::Fetching => AppStatus::Fetching,
-                                                                JobStatus::Ready => AppStatus::Ready,
-                                                                JobStatus::Downloading => AppStatus::Downloading,
-                                                                JobStatus::Done => AppStatus::Done,
-                                                                JobStatus::Failed => AppStatus::Error(next_job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
-                                                                JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
-                                                        JobStatus::Paused => AppStatus::Downloading,
-                                                            };
-
-                                                            drop(w);
-
-                                                            active_job_id.set(Some(next_id));
-                                                            url.set(url_clone);
-                                                            metadata.set(metadata_clone);
-                                                            thumbnail_base64.set(thumb_b64);
-                                                            thumbnail_bytes.set(thumb_bytes);
-                                                            options.set(options_clone);
-                                                            download.set(dl_state);
-                                                            status.set(app_status);
-                                                        }
+                                                        status.set(match job.status {
+                                                            JobStatus::Queued => AppStatus::Idle,
+                                                            JobStatus::Fetching => AppStatus::Fetching,
+                                                            JobStatus::Ready => AppStatus::Ready,
+                                                            JobStatus::Downloading => AppStatus::Downloading,
+                                                            JobStatus::Done => AppStatus::Done,
+                                                            JobStatus::Failed => AppStatus::Error(job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
+                                                            JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
+                                                            JobStatus::Paused => AppStatus::Downloading,
+                                                        });
                                                     }
                                                 },
-                                                "×"
+                                                div { class: format!("queue-status-dot {}", status_class) }
+                                                span { class: "queue-name", "{title}" }
+                                                span { class: format!("queue-status-badge {}", status_class), "{status_text}" }
+                                                if playlist_count > 0 {
+                                                    span { class: "queue-count", "{selected_count}/{playlist_count}" }
+                                                }
+                                                if job.status == JobStatus::Failed || job.status == JobStatus::Cancelled {
+                                                    button {
+                                                        class: "queue-retry-btn",
+                                                        title: "Retry download",
+                                                        onclick: move |evt: MouseEvent| {
+                                                            evt.stop_propagation();
+                                                            let tx_retry = tx_for_retry.clone();
+                                                            spawn(async move {
+                                                                let _ = tx_retry.send(AppMessage::RetryJob(job_id)).await;
+                                                            });
+                                                        },
+                                                        "↻"
+                                                    }
+                                                }
+                                                button {
+                                                    class: "queue-remove-btn",
+                                                    onclick: move |evt| {
+                                                        evt.stop_propagation();
+                                                        let is_active = *active_job_id.read() == Some(job_id);
+                                                        if is_active {
+                                                            if let Some(job) = jobs.write().iter_mut().find(|j| j.id == job_id) {
+                                                                job.cancel.cancel();
+                                                            }
+                                                            status.set(AppStatus::Idle);
+                                                            url.set(String::new());
+                                                            metadata.set(None);
+                                                            thumbnail_base64.set(None);
+                                                            thumbnail_bytes.set(None);
+                                                            thumb_saved_to.set(None);
+                                                            active_job_id.set(None);
+                                                        }
+
+                                                        let mut w = jobs.write();
+                                                        if let Some(pos) = w.iter().position(|job| job.id == job_id) {
+                                                            w.remove(pos);
+                                                        }
+
+                                                        if is_active && !w.is_empty() {
+                                                            if let Some(next_job) = w.last() {
+                                                                let next_id = next_job.id;
+                                                                let url_clone = next_job.url.clone();
+                                                                let metadata_clone = next_job.metadata.clone();
+                                                                let thumb_b64 = next_job.thumbnail_base64.clone();
+                                                                let thumb_bytes = next_job.thumbnail_bytes.clone();
+                                                                let options_clone = next_job.options.clone();
+                                                                let dl_state = DownloadState {
+                                                                    percent: next_job.progress.percent,
+                                                                    status: if next_job.status == JobStatus::Paused {
+                                                                        "Paused".to_string()
+                                                                    } else {
+                                                                        next_job.progress.status.clone()
+                                                                    },
+                                                                    speed: next_job.progress.speed.clone(),
+                                                                    eta: next_job.progress.eta.clone(),
+                                                                    size: next_job.progress.size_str.clone(),
+                                                                };
+                                                                let app_status = match next_job.status {
+                                                                    JobStatus::Queued => AppStatus::Idle,
+                                                                    JobStatus::Fetching => AppStatus::Fetching,
+                                                                    JobStatus::Ready => AppStatus::Ready,
+                                                                    JobStatus::Downloading => AppStatus::Downloading,
+                                                                    JobStatus::Done => AppStatus::Done,
+                                                                    JobStatus::Failed => AppStatus::Error(next_job.error.clone().unwrap_or_else(|| "Download failed".to_string())),
+                                                                    JobStatus::Cancelled => AppStatus::Error("Download cancelled.".to_string()),
+                                                                    JobStatus::Paused => AppStatus::Downloading,
+                                                                };
+
+                                                                drop(w);
+
+                                                                active_job_id.set(Some(next_id));
+                                                                url.set(url_clone);
+                                                                metadata.set(metadata_clone);
+                                                                thumbnail_base64.set(thumb_b64);
+                                                                thumbnail_bytes.set(thumb_bytes);
+                                                                options.set(options_clone);
+                                                                download.set(dl_state);
+                                                                status.set(app_status);
+                                                            }
+                                                        }
+                                                    },
+                                                    "×"
+                                                }
                                             }
                                         }
-                                    }
-                                })
+                                    })
+                                }
                             }
                         }
                     }
@@ -1992,29 +2008,41 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                         }
                     },
                     AppStatus::Done => {
-                        let quality_note = active_job_id
+                        let done_job = active_job_id
                             .read()
                             .and_then(|id| {
-                                jobs.read().iter().find(|job| job.id == id).and_then(|job| {
-                                    job.actual_height.map(|height| {
-                                        if job.options.video_quality != "best" {
-                                            if let Ok(requested) = job.options.video_quality.parse::<u32>() {
-                                                if height < requested {
-                                                    return format!("Actual quality: {height}p, lower than requested {requested}p");
-                                                }
-                                            }
-                                        }
-                                        format!("Actual quality: {height}p")
-                                    })
-                                })
+                                jobs.read().iter().find(|job| job.id == id).cloned()
                             });
+                        let done_title = done_job.as_ref().and_then(|j| j.metadata.as_ref().map(|m| m.title.clone()));
+                        let done_quality = done_job.as_ref().and_then(|j| j.actual_height.map(|h| format!("{h}p")));
+                        let done_format = done_job.as_ref().map(|j| j.options.format.clone()).unwrap_or_default();
+                        let done_size = done_job.as_ref().map(|j| j.progress.size_str.clone()).unwrap_or_default();
+                        let done_mode = done_job.as_ref().map(|j| format!("{:?}", j.options.mode)).unwrap_or_default();
                         rsx! {
                             div {
                                 class: "done-state",
                                 div { class: "done-icon", "✔" }
                                 div { class: "done-title", "Download complete!" }
-                                if let Some(note) = quality_note {
-                                    div { class: "settings-desc", "{note}" }
+                                div {
+                                    class: "done-details",
+                                    if let Some(title) = done_title {
+                                        div { class: "done-title-text", "{title}" }
+                                    }
+                                    div {
+                                        class: "done-meta",
+                                        if let Some(q) = done_quality {
+                                            span { "📺 {q}" }
+                                        }
+                                        if !done_format.is_empty() {
+                                            span { "📦 {done_format}" }
+                                        }
+                                        if !done_size.is_empty() {
+                                            span { "💾 {done_size}" }
+                                        }
+                                        if !done_mode.is_empty() {
+                                            span { "{done_mode}" }
+                                        }
+                                    }
                                 }
                                 button {
                                     class: "btn btn-primary btn-large",

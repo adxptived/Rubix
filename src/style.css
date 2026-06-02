@@ -630,7 +630,7 @@ body {
 
 .select-dropdown {
   height: 30px;
-  background-color: var(--bg);
+  background-color: var(--surface, #2a2a30);
   border: 1px solid var(--border);
   border-radius: var(--radius-ctrl);
   color: var(--text);
@@ -638,6 +638,12 @@ body {
   font-size: 12px;
   cursor: pointer;
   outline: none;
+  min-width: 120px;
+}
+
+.select-dropdown option {
+  background-color: var(--surface, #2a2a30);
+  color: var(--text);
 }
 
 .select-dropdown:focus {
@@ -1549,4 +1555,48 @@ it:nth-child(2) {
 .app-container[dragover="true"] {
   outline: 2px dashed var(--primary, #4a9eff);
   outline-offset: -2px;
+}
+
+.queue-modal {
+  max-width: 500px;
+  max-height: 70vh;
+}
+
+.queue-modal .queue-list {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.done-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0;
+  font-size: 13px;
+  color: var(--text-sec);
+  text-align: center;
+}
+
+.done-details .done-title-text {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 14px;
+  max-width: 400px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.done-details .done-meta {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.done-details .done-meta span {
+  background: var(--surface, #2a2a30);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
 }
