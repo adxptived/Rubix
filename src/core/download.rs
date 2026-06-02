@@ -55,12 +55,6 @@ impl JobCancellation {
 
 /// How often the cancel flag is re-checked while waiting for yt-dlp output.
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// Number of concurrent fragment downloads passed to yt-dlp (`-N`). Higher
-/// parallelism saturates the connection on fragmented (DASH/HLS) streams,
-/// which is the common case for YouTube, noticeably speeding up downloads.
-const CONCURRENT_FRAGMENTS: &str = "8";
-/// Socket read buffer; a larger buffer cuts syscall overhead on fast links.
-const BUFFER_SIZE: &str = "16M";
 const STDERR_TAIL_LINES: usize = 20;
 
 #[derive(Debug, Clone, Default)]
@@ -317,14 +311,17 @@ pub(crate) fn build_command_args(
     let mut args: Vec<String> = Vec::new();
 
     // Core flags that are always present.
+    let cfg = crate::config::AppConfig::load();
+    let concurrent = cfg.concurrent_fragments.clamp(1, 32).to_string();
+    let buffer = format!("{}M", cfg.buffer_size_mb.clamp(1, 128));
     args.extend([
         "--newline".into(),
         "--progress-template".into(),
         "%(progress)j".into(),
         "-N".into(),
-        CONCURRENT_FRAGMENTS.into(),
+        concurrent,
         "--buffer-size".into(),
-        BUFFER_SIZE.into(),
+        buffer,
         "--no-abort-on-error".into(),
         "--continue".into(),
         "--no-warnings".into(),

@@ -72,10 +72,32 @@ pub struct AppConfig {
     /// surprised by network activity.
     #[serde(default)]
     pub auto_update_binaries: bool,
+    /// Number of concurrent fragment downloads passed to yt-dlp (-N).
+    /// Default: 8. Range: 1-32.
+    #[serde(default = "default_concurrent_fragments")]
+    pub concurrent_fragments: u8,
+    /// Socket read buffer size in MB. Default: 16.
+    #[serde(default = "default_buffer_size_mb")]
+    pub buffer_size_mb: u8,
+    /// Maximum automatic retries per download. Default: 2.
+    #[serde(default = "default_max_retries")]
+    pub max_retries: u32,
 }
 
 fn default_concurrent() -> usize {
     1
+}
+
+fn default_concurrent_fragments() -> u8 {
+    8
+}
+
+fn default_buffer_size_mb() -> u8 {
+    16
+}
+
+fn default_max_retries() -> u32 {
+    2
 }
 
 impl AppConfig {

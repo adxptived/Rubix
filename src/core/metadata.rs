@@ -49,6 +49,11 @@ pub struct VideoMetadata {
 /// Uses `--flat-playlist` for speed (no per-entry network calls) plus a short
 /// socket timeout so a stalled connection can't hang the UI indefinitely.
 pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
+    if let Some(cached) = super::metadata_cache::get(url) {
+        tracing::info!(url = %url, "metadata cache hit");
+        return Ok(cached);
+    }
+
     let yt_dlp_path = crate::core::binaries::yt_dlp()
         .context("yt-dlp not found — please update binaries in Settings")?;
     let mut cmd = Command::new(yt_dlp_path);
@@ -58,8 +63,8 @@ pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
         "--socket-timeout",
         "15",
         "--no-warnings",
-        // Skip format/JS-player extraction work we don't use for the flat
-        // listing, so the metadata JSON comes back faster.
+        "--no-check-certificates",
+        "--geo-bypass",
         "--extractor-args",
         "youtube:skip=hls,dash;player_skip=js",
     ])
@@ -78,10 +83,18 @@ pub async fn fetch_metadata(url: &str) -> Result<VideoMetadata> {
         .context("yt-dlp timed out after 60 seconds")?
         .context("failed to launch yt-dlp")?;
     if !output.status.success() {
-        anyhow::bail!("yt-dlp error: {}", String::from_utf8_lossy(&output.stderr));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("yt-dlp error: {stderr}");
     }
 
-    serde_json::from_slice(&output.stdout).context("failed to parse yt-dlp JSON")
+    let meta: VideoMetadata = serde_json::from_slice(&output.stdout)
+        .with_context(|| {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            format!("failed to parse yt-dlp JSON (stderr: {stderr})")
+        })?;
+
+    super::metadata_cache::insert(url, meta.clone());
+    Ok(meta)
 }
 
 /// Process-wide HTTP client reused across thumbnail requests so we don't pay the

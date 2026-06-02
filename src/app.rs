@@ -416,6 +416,7 @@ fn queue_and_fetch_url(
         let id = *next_job_id.read();
         next_job_id.set(id + 1);
         let mut job = DownloadJob::new(id, candidate.clone(), options.read().clone());
+        job.max_retries = crate::config::AppConfig::load().max_retries;
         job.status = JobStatus::Fetching;
         jobs.write().push(job);
         active_job_id.set(Some(id));
