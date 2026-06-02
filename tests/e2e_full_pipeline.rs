@@ -456,3 +456,129 @@ async fn pipeline_download_audio_mp3() {
 
     cleanup_dir(&out_dir);
 }
+
+// ─────────────────────────────────────────────────────────────────────
+// PLAYLIST DOWNLOAD (full pipeline: metadata → select items → download)
+// ─────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+#[ignore = "requires network + yt-dlp + downloads playlist items"]
+async fn pipeline_download_playlist_items() {
+    if !has_yt_dlp() {
+        eprintln!("SKIP: yt-dlp not found");
+        return;
+    }
+
+    let out_dir = test_output_dir("playlist_pipeline");
+    cleanup_dir(&out_dir);
+    let _ = std::fs::create_dir_all(&out_dir);
+
+    // Step 1: Fetch playlist metadata
+    let meta = fetch_metadata(TEST_PLAYLIST_URL)
+        .await
+        .expect("playlist metadata fetch failed");
+    eprintln!("Playlist: {}", meta.title);
+
+    let entries = meta.entries.as_ref().expect("playlist should have entries");
+    assert!(!entries.is_empty(), "playlist should have at least 1 entry");
+    eprintln!("Total entries: {}", entries.len());
+
+    for (i, entry) in entries.iter().take(3).enumerate() {
+        eprintln!("  [{}] {} - {}", i + 1, entry.id, entry.title);
+    }
+
+    // Step 2: Configure download for first 2 playlist items
+    let mut opts = default_video_options();
+    opts.output_dir = out_dir.to_string_lossy().to_string();
+    opts.video_quality = "360".to_string(); // small for speed
+    opts.playlist_items = vec![1, 2]; // yt-dlp uses 1-based indexing
+
+    // Step 3: Download through pipeline
+    let (tx, _rx) = mpsc::channel::<ProgressUpdate>(32);
+    let cancel = JobCancellation::new();
+
+    let result = start_download_with_title(
+        TEST_PLAYLIST_URL.to_string(),
+        opts,
+        tx,
+        &cancel,
+        Some(meta.title.clone()),
+    )
+    .await;
+    assert!(result.is_ok(), "playlist download failed: {:?}", result.err());
+
+    // Step 4: Verify files
+    let files: Vec<_> = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .collect();
+    eprintln!("Downloaded {} files from playlist", files.len());
+    for f in &files {
+        let size = std::fs::metadata(f.path()).unwrap().len();
+        eprintln!("  {} ({} bytes)", f.path().display(), size);
+    }
+    assert!(
+        files.len() >= 1,
+        "should have downloaded at least 1 playlist item, got {}",
+        files.len()
+    );
+
+    cleanup_dir(&out_dir);
+}
+
+#[tokio::test]
+#[ignore = "requires network + yt-dlp + downloads full playlist"]
+async fn pipeline_playlist_select_all_items() {
+    if !has_yt_dlp() {
+        eprintln!("SKIP: yt-dlp not found");
+        return;
+    }
+
+    let out_dir = test_output_dir("playlist_all");
+    cleanup_dir(&out_dir);
+    let _ = std::fs::create_dir_all(&out_dir);
+
+    let meta = fetch_metadata(TEST_PLAYLIST_URL)
+        .await
+        .expect("playlist metadata failed");
+
+    let entry_count = meta
+        .entries
+        .as_ref()
+        .map(|e| e.len())
+        .unwrap_or(0);
+    eprintln!("Playlist: {} ({} entries)", meta.title, entry_count);
+
+    let mut opts = default_video_options();
+    opts.output_dir = out_dir.to_string_lossy().to_string();
+    opts.video_quality = "360".to_string();
+    opts.playlist_items = (1..=entry_count).collect();
+
+    let (tx, _rx) = mpsc::channel::<ProgressUpdate>(32);
+    let cancel = JobCancellation::new();
+
+    let result = start_download_with_title(
+        TEST_PLAYLIST_URL.to_string(),
+        opts,
+        tx,
+        &cancel,
+        Some(meta.title),
+    )
+    .await;
+    assert!(result.is_ok(), "full playlist download failed: {:?}", result.err());
+
+    let files: Vec<_> = std::fs::read_dir(&out_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .collect();
+    eprintln!("Downloaded all {} files from playlist", files.len());
+    assert!(
+        files.len() >= 1,
+        "should have downloaded playlist items, got {}",
+        files.len()
+    );
+
+    cleanup_dir(&out_dir);
+}
