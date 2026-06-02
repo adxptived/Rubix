@@ -3,12 +3,13 @@
 mod app;
 mod app_state;
 mod clipboard;
-mod config;
-mod core;
-mod queue;
-mod ui;
-mod util;
 mod windows;
+
+use rubix::config;
+use rubix::core;
+use rubix::queue;
+use rubix::ui;
+use rubix::util;
 
 use clap::Parser;
 use dioxus::prelude::*;

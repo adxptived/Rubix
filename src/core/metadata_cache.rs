@@ -37,7 +37,6 @@ pub fn insert(url: &str, metadata: VideoMetadata) {
     }
 }
 
-#[cfg(test)]
 pub fn clear() {
     if let Ok(mut cache) = CACHE.lock() {
         cache.clear();

@@ -311,7 +311,7 @@ pub fn should_embed_thumbnail(options: &DownloadOptions, ffmpeg: Option<&std::pa
 ///
 /// `has_ffmpeg` controls whether `--embed-thumbnail` is permitted in
 /// audio-only mode (yt-dlp requires ffmpeg for that combination).
-pub(crate) fn build_command_args(
+pub fn build_command_args(
     url: &str,
     options: &DownloadOptions,
     has_ffmpeg: bool,
@@ -506,7 +506,7 @@ fn video_selector(quality: &str) -> String {
 /// `has_ffmpeg` controls whether merge/extraction flags are used.
 /// Without ffmpeg, yt-dlp cannot merge separate video+audio streams,
 /// so we fall back to a single-file format selector (`b`).
-pub(crate) fn format_selection_args(
+pub fn format_selection_args(
     options: &DownloadOptions,
     has_ffmpeg: bool,
 ) -> Vec<String> {
