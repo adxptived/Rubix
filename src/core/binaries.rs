@@ -28,13 +28,32 @@ pub fn bin_dir() -> PathBuf {
 /// to a PATH lookup, which is a hijack vector on Windows.
 pub fn yt_dlp() -> Option<PathBuf> {
     let bundled = bin_dir().join("yt-dlp.exe");
-    bundled.exists().then_some(bundled)
+    if bundled.exists() {
+        return Some(bundled);
+    }
+    which_on_path("yt-dlp")
 }
 
-/// Bundled ffmpeg path, if it exists.
+/// Bundled ffmpeg path, if it exists. Falls back to PATH lookup
+/// so system-installed ffmpeg is also found.
 pub fn ffmpeg() -> Option<PathBuf> {
     let p = bin_dir().join("ffmpeg.exe");
-    p.exists().then_some(p)
+    if p.exists() {
+        return Some(p);
+    }
+    which_on_path("ffmpeg")
+}
+
+fn which_on_path(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let program_exe = if cfg!(windows) && !program.ends_with(".exe") {
+        format!("{program}.exe")
+    } else {
+        program.to_string()
+    };
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(&program_exe))
+        .find(|candidate| candidate.exists())
 }
 
 #[cfg(test)]

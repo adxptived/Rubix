@@ -502,9 +502,11 @@ pub(crate) fn format_selection_args(
     match options.mode {
         DownloadMode::VideoAndAudio => {
             if has_ffmpeg {
-                // Prefer mp4 video (H.264) + m4a audio (AAC) — these merge
-                // cleanly into mp4. Fallback to any video+audio, then to
-                // best single file.
+                // Broad format selector chain:
+                // 1. Best mp4 video + m4a audio (clean merge)
+                // 2. Best mp4 video + any audio
+                // 3. Best any video + any audio
+                // 4. Best combined file
                 let height = if options.video_quality == "best" {
                     String::new()
                 } else if options.video_quality.chars().all(|c| c.is_ascii_digit())
@@ -516,20 +518,22 @@ pub(crate) fn format_selection_args(
                 };
                 args.extend([
                     "-f".into(),
-                    format!("bv*[ext=mp4]{height}+ba[ext=m4a]/bv*{height}+ba/b"),
+                    format!("bv*[ext=mp4]{height}+ba[ext=m4a]/bv*[ext=mp4]{height}+ba/bv*{height}+ba/b"),
                     "--merge-output-format".into(),
                     options.format.clone(),
                 ]);
             } else {
-                // Without ffmpeg — single file with video+audio (no merge needed)
+                // Without ffmpeg — try to get the highest quality combined
+                // stream. YouTube's combined streams go up to 720p for some
+                // videos. `b` alone often resolves to 360p.
                 let selector = if options.video_quality == "best" {
-                    "b".to_string()
+                    "b[height>=720]/b[height>=480]/b".to_string()
                 } else if options.video_quality.chars().all(|c| c.is_ascii_digit())
                     && !options.video_quality.is_empty()
                 {
                     format!("b[height<={}]", options.video_quality)
                 } else {
-                    "b".to_string()
+                    "b[height>=720]/b[height>=480]/b".to_string()
                 };
                 args.extend(["-f".into(), selector]);
             }
@@ -1005,7 +1009,7 @@ mod tests {
         assert!(has_flag(&args, "-f"));
         assert_eq!(
             flag_value(&args, "-f"),
-            Some("bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b")
+            Some("bv*[ext=mp4]+ba[ext=m4a]/bv*[ext=mp4]+ba/bv*+ba/b")
         );
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mp4"));
     }
@@ -1088,7 +1092,7 @@ mod tests {
 
         assert_eq!(
             flag_value(&args, "-f"),
-            Some("bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b"),
+            Some("bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[ext=mp4][height<=1080]+ba/bv*[height<=1080]+ba/b"),
             "1080p quality must use height filter"
         );
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mp4"));
@@ -1382,7 +1386,7 @@ mod tests {
         assert!(has_flag(&args, "-f"));
         assert_eq!(
             flag_value(&args, "-f"),
-            Some("bv*[ext=mp4][height<=720]+ba[ext=m4a]/bv*[height<=720]+ba/b")
+            Some("bv*[ext=mp4][height<=720]+ba[ext=m4a]/bv*[ext=mp4][height<=720]+ba/bv*[height<=720]+ba/b")
         );
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mkv"));
     }
@@ -1492,7 +1496,7 @@ mod tests {
         // Format
         assert_eq!(
             flag_value(&args, "-f"),
-            Some("bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[height<=1080]+ba/b")
+            Some("bv*[ext=mp4][height<=1080]+ba[ext=m4a]/bv*[ext=mp4][height<=1080]+ba/bv*[height<=1080]+ba/b")
         );
         assert_eq!(flag_value(&args, "--merge-output-format"), Some("mkv"));
         // URL last
