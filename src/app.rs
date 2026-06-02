@@ -645,6 +645,14 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                 metadata.set(Some(meta));
                                 status.set(AppStatus::Ready);
                             }
+                            // Auto-start downloads when auto_continue is enabled
+                            // and there are available concurrency slots.
+                            start_next_if_available(
+                                jobs,
+                                tx.clone(),
+                                status,
+                                download,
+                            );
                         }
                         AppMessage::FetchError(job_id, err) => {
                             if let Some(job) = jobs.write().iter_mut().find(|job| job.id == job_id)
@@ -786,6 +794,22 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                             }
                             // Save history after error/pause
                             save_history(&jobs.read());
+                            // Free concurrency slot: start next queued download
+                            // if the failed job is not being auto-retried.
+                            if is_cancelled || is_paused || {
+                                jobs.read()
+                                    .iter()
+                                    .find(|j| j.id == job_id)
+                                    .map(|j| j.retry_count >= j.max_retries)
+                                    .unwrap_or(true)
+                            } {
+                                start_next_if_available(
+                                    jobs,
+                                    tx.clone(),
+                                    status,
+                                    download,
+                                );
+                            }
                         }
                         AppMessage::RetryJob(job_id) => {
                             let should_retry = {
