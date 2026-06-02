@@ -520,7 +520,7 @@ pub(crate) fn format_selection_args(
                     options.format.clone(),
                 ]);
             } else {
-                // Без ffmpeg — один файл с видео+аудио (no merge needed)
+                // Without ffmpeg — single file with video+audio (no merge needed)
                 let selector = if options.video_quality == "best" {
                     "b".to_string()
                 } else if options.video_quality.chars().all(|c| c.is_ascii_digit())
@@ -544,7 +544,7 @@ pub(crate) fn format_selection_args(
                     args.extend(["--audio-quality".into(), options.audio_quality.clone()]);
                 }
             } else {
-                // Без ffmpeg — просто скачать лучший аудио поток
+                // Without ffmpeg — just download the best audio stream
                 args.extend(["-f".into(), "ba".into()]);
             }
         }
