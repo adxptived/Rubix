@@ -1296,6 +1296,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                         let selected_count = job.selected_or_all_playlist_items().len();
                                         let playlist_count = job.playlist_count();
                                         let tx_for_retry = tx.clone();
+                                        let tx_redownload = tx.clone();
                                         rsx! {
                                             div {
                                                 key: "{job_id}",
@@ -1351,6 +1352,28 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                             });
                                                         },
                                                         "↻"
+                                                    }
+                                                }
+                                                if job.status == JobStatus::Done {
+                                                    button {
+                                                        class: "queue-retry-btn",
+                                                        title: "Download again",
+                                                        onclick: move |evt: MouseEvent| {
+                                                            evt.stop_propagation();
+                                                            let job_data = jobs.read().iter().find(|j| j.id == job_id).map(|j| (j.url.clone(), j.options.clone()));
+                                                            if let Some((redownload_url, redownload_opts)) = job_data {
+                                                                let new_id = *next_job_id.read();
+                                                                next_job_id.set(new_id + 1);
+                                                                let mut new_job = DownloadJob::new(new_id, redownload_url, redownload_opts);
+                                                                new_job.max_retries = crate::config::AppConfig::load().max_retries;
+                                                                new_job.status = JobStatus::Queued;
+                                                                jobs.write().push(new_job);
+                                                                active_job_id.set(Some(new_id));
+                                                                show_queue.set(false);
+                                                                begin_job_download(new_id, jobs, tx_redownload.clone(), status, download);
+                                                            }
+                                                        },
+                                                        "⬇"
                                                     }
                                                 }
                                                 button {

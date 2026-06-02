@@ -325,6 +325,7 @@ pub(crate) fn build_command_args(
         "--no-abort-on-error".into(),
         "--continue".into(),
         "--no-warnings".into(),
+        "--force-overwrites".into(),
     ]);
 
     // Output template.
