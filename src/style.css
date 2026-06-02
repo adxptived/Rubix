@@ -1536,3 +1536,28 @@ it:nth-child(2) {
   font-weight: 500;
   color: var(--text-sec);
 }
+
+.warning-banner {
+  background: var(--warning-bg, #fff3cd);
+  border: 1px solid var(--warning-border, #ffc107);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--warning-text, #856404);
+}
+
+.playlist-entries {
+  max-height: 300px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.playlist-entries::-webkit-scrollbar {
+  width: 6px;
+}
+
+.playlist-entries::-webkit-scrollbar-thumb {
+  background-color: var(--border, #ccc);
+  border-radius: 3px;
+}

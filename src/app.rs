@@ -1259,7 +1259,11 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                     options.set(job.options.clone());
                                                     download.set(DownloadState {
                                                         percent: job.progress.percent,
-                                                        status: job.progress.status.clone(),
+                                                        status: if job.status == JobStatus::Paused {
+                                                            "Paused".to_string()
+                                                        } else {
+                                                            job.progress.status.clone()
+                                                        },
                                                         speed: job.progress.speed.clone(),
                                                         eta: job.progress.eta.clone(),
                                                         size: job.progress.size_str.clone(),
@@ -1329,7 +1333,11 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                             let options_clone = next_job.options.clone();
                                                             let dl_state = DownloadState {
                                                                 percent: next_job.progress.percent,
-                                                                status: next_job.progress.status.clone(),
+                                                                status: if next_job.status == JobStatus::Paused {
+                                                                    "Paused".to_string()
+                                                                } else {
+                                                                    next_job.progress.status.clone()
+                                                                },
                                                                 speed: next_job.progress.speed.clone(),
                                                                 eta: next_job.progress.eta.clone(),
                                                                 size: next_job.progress.size_str.clone(),
@@ -1661,6 +1669,13 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 }
                                             }
                                         }
+                                    }
+                                }
+
+                                if !binary_health.read().ffmpeg.available {
+                                    div {
+                                        class: "warning-banner",
+                                        "ffmpeg not found. Video+Audio mode will produce lower quality output. Install ffmpeg in Settings."
                                     }
                                 }
 
