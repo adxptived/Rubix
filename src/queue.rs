@@ -87,16 +87,11 @@ impl DownloadJob {
         if self.playlist_count() == 0 {
             return Vec::new();
         }
-        // First-time UX: an empty selection before the user has
-        // touched it means "everything". Once the user has toggled
-        // anything, the empty list means "nothing".
         if self.selected_playlist_items.is_empty() && !self.selection_acknowledged {
             (1..=self.playlist_count()).collect()
         } else {
-            let mut items = self.selected_playlist_items.clone();
-            items.sort_unstable();
-            items.dedup();
-            items
+            // List is always sorted — toggle_playlist_item maintains order
+            self.selected_playlist_items.clone()
         }
     }
 

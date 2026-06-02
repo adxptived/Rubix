@@ -33,7 +33,10 @@ pub fn insert(url: &str, metadata: VideoMetadata) {
                 fetched_at: Instant::now(),
             },
         );
-        cache.retain(|_, entry| entry.fetched_at.elapsed() < CACHE_TTL);
+        // Only clean up expired entries when cache grows large
+        if cache.len() > 50 {
+            cache.retain(|_, entry| entry.fetched_at.elapsed() < CACHE_TTL);
+        }
     }
 }
 

@@ -2557,8 +2557,9 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                                 class: "btn-icon preset-delete-btn",
                                                                 title: "Delete preset",
                                                                 onclick: move |_| {
-                                                                    config.write().remove_preset(i);
-                                                                    let _ = config.read().save();
+                                                                    let mut c = config.write();
+                                                                    c.remove_preset(i);
+                                                                    let _ = c.save();
                                                                 },
                                                                 "🗑"
                                                             }
@@ -2592,8 +2593,11 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 } else {
                                                     typed
                                                 };
-                                                config.write().save_preset(name, &opts);
-                                                let _ = config.read().save();
+                                                {
+                                                    let mut c = config.write();
+                                                    c.save_preset(name, &opts);
+                                                    let _ = c.save();
+                                                }
                                                 preset_name.set(String::new());
                                             },
                                             "💾 Save as preset"
@@ -2736,8 +2740,7 @@ pub fn App(initial_url: String, initial_output_dir: String) -> Element {
                                                 onclick: move |_| {
                                                     let mut w = config.write();
                                                     w.auto_update_binaries = !w.auto_update_binaries;
-                                                    drop(w);
-                                                    let _ = config.read().save();
+                                                    let _ = w.save();
                                                 },
                                                 div {
                                                     class: if auto_update { "toggle-switch active" } else { "toggle-switch" },

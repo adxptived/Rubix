@@ -328,7 +328,7 @@ pub fn build_command_args(
 
     // Core flags that are always present.
     let cfg = crate::config::AppConfig::load();
-    let concurrent = cfg.concurrent_fragments.clamp(1, 32).to_string();
+    let concurrent = cfg.concurrent_fragments.clamp(1, 5).to_string();
     let buffer = format!("{}M", cfg.buffer_size_mb.clamp(1, 128));
     args.extend([
         "--newline".into(),
@@ -1330,7 +1330,7 @@ mod tests {
         assert!(has_flag(&args, "--no-abort-on-error"));
         assert!(has_flag(&args, "--continue"));
         assert!(has_flag(&args, "--no-warnings"));
-        assert_eq!(flag_value(&args, "-N"), Some("8"));
+        assert_eq!(flag_value(&args, "-N"), Some("5"));
         assert_eq!(flag_value(&args, "--buffer-size"), Some("16M"));
     }
 

@@ -89,7 +89,7 @@ fn default_concurrent() -> usize {
 }
 
 fn default_concurrent_fragments() -> u8 {
-    8
+    5
 }
 
 fn default_buffer_size_mb() -> u8 {
